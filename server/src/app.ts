@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import cors from 'cors';
 import express from 'express';
-import { env } from './config/env.js';
+import { env, normalizeCorsOrigin } from './config/env.js';
 import { checkDatabaseHealth } from './db/connection.js';
 import { hasAnyConfiguredKey } from './db/geminiKeyRepo.js';
 import { aiChatRouter } from './routes/aiChat.js';
@@ -13,20 +13,96 @@ import { lessonsRouter } from './routes/lessons.js';
 import { telegramRouter } from './routes/telegram.js';
 import { getStorage } from './storage/cloudinaryStorage.js';
 
-function isOriginAllowed(origin: string | undefined): boolean {
-  // Allow server-to-server requests (GitHub Actions, curl, health probes) without Origin header
-  if (!origin) return true;
+let loggedDefaultProdCorsWarning = false;
 
-  const normalized = origin.trim().replace(/\/+$/, '');
-  if (env.corsAllowedOrigins.length > 0) {
-    return env.corsAllowedOrigins.includes(normalized);
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesCorsRule(rawRule: string, incomingUrl: URL): boolean {
+  const rule = normalizeCorsOrigin(rawRule);
+  if (!rule) return false;
+  if (rule === '*') return true;
+
+  if (rule.includes('*.')) {
+    const wildcardMatch = rule.match(/^(https?):\/\/\*\.(.+)$/i);
+    if (!wildcardMatch) return false;
+    const [, ruleProtocol, domainSuffix] = wildcardMatch;
+    if (incomingUrl.protocol !== `${ruleProtocol.toLowerCase()}:`) return false;
+    return (
+      incomingUrl.hostname === domainSuffix ||
+      incomingUrl.hostname.endsWith(`.${domainSuffix}`)
+    );
   }
 
-  if (env.nodeEnv !== 'production') {
-    return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized);
+  if (rule === incomingUrl.origin) {
+    return true;
+  }
+
+  // Allow Vercel preview URLs derived from a configured https://<project>.vercel.app domain
+  try {
+    const ruleUrl = new URL(rule);
+    if (
+      ruleUrl.protocol === 'https:' &&
+      incomingUrl.protocol === 'https:' &&
+      ruleUrl.hostname.endsWith('.vercel.app') &&
+      incomingUrl.hostname.endsWith('.vercel.app')
+    ) {
+      const projectSlug = ruleUrl.hostname.slice(0, -'.vercel.app'.length);
+      if (projectSlug && !projectSlug.includes('*')) {
+        const previewPattern = new RegExp(
+          `^${escapeRegex(projectSlug)}-[a-z0-9-]+\\.vercel\\.app$`,
+          'i'
+        );
+        if (previewPattern.test(incomingUrl.hostname)) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed configured rule
   }
 
   return false;
+}
+
+export function isOriginAllowed(origin: string | undefined): boolean {
+  // Allow server-to-server requests (GitHub Actions, curl, health probes) without Origin header
+  if (!origin) return true;
+
+  const normalized = normalizeCorsOrigin(origin);
+  if (!normalized) return false;
+
+  let incomingUrl: URL;
+  try {
+    incomingUrl = new URL(normalized);
+  } catch {
+    return false;
+  }
+
+  if (env.corsAllowedOrigins.length > 0) {
+    return env.corsAllowedOrigins.some((rule) =>
+      matchesCorsRule(rule, incomingUrl)
+    );
+  }
+
+  if (env.nodeEnv !== 'production') {
+    return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(
+      incomingUrl.origin
+    );
+  }
+
+  // When CORS_ALLOWED_ORIGINS is omitted on a fresh Render deployment, allow Vercel HTTPS origins
+  if (!loggedDefaultProdCorsWarning) {
+    loggedDefaultProdCorsWarning = true;
+    console.warn(
+      '[cors] CORS_ALLOWED_ORIGINS is not set; allowing https://*.vercel.app origins by default.'
+    );
+  }
+  return (
+    incomingUrl.protocol === 'https:' &&
+    incomingUrl.hostname.endsWith('.vercel.app')
+  );
 }
 
 export function createApp(): express.Express {
@@ -71,6 +147,9 @@ export function createApp(): express.Express {
 
   app.get('/health', handleHealth);
   app.get('/api/health', handleHealth);
+  app.get('/favicon.ico', (_req, res) => {
+    res.status(204).end();
+  });
 
   app.use('/api/courses', coursesRouter);
   app.use('/api/lessons', lessonsRouter);
@@ -79,19 +158,35 @@ export function createApp(): express.Express {
   app.use('/api/ai', aiChatRouter);
   app.use('/api/internal/cron', internalCronRouter);
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
   // Optional static client serving only when explicitly enabled for single-process local runs
-  if (process.env.SERVE_STATIC_CLIENT === 'true') {
-    const clientDist = path.join(env.rootDir, 'client', 'dist');
-    if (fs.existsSync(clientDist)) {
-      app.use(express.static(clientDist));
-      app.get('/{*splat}', (req, res, next) => {
-        if (req.path.startsWith('/api/') || req.path === '/health') {
-          next();
-          return;
-        }
-        res.sendFile(path.join(clientDist, 'index.html'));
+  const clientDist = path.join(env.rootDir, 'client', 'dist');
+  if (process.env.SERVE_STATIC_CLIENT === 'true' && fs.existsSync(clientDist)) {
+    app.use(express.static(clientDist));
+    app.get('/{*splat}', (req, res, next) => {
+      if (req.path.startsWith('/api/') || req.path === '/health') {
+        next();
+        return;
+      }
+      res.sendFile(path.join(clientDist, 'index.html'));
+    });
+  } else {
+    app.get('/', (_req, res) => {
+      res.json({
+        ok: true,
+        service: 'course-to-telegram-api',
+        message:
+          'Course-to-Telegram backend API is running. Open your Vercel frontend URL for the web UI.',
+        endpoints: {
+          health: '/health',
+          apiHealth: '/api/health',
+          courses: '/api/courses',
+        },
       });
-    }
+    });
   }
 
   app.use(

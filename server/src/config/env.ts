@@ -8,26 +8,74 @@ const __dirname = path.dirname(__filename);
 export const ROOT_DIR = path.resolve(__dirname, '../../..');
 dotenv.config({ path: path.join(ROOT_DIR, '.env') });
 
-function parseEnvApiKeys(): string[] {
+export function parseEnvApiKeys(
+  sourceEnv: NodeJS.ProcessEnv = process.env
+): string[] {
   const keys: string[] = [];
-  const primary = (process.env.GEMINI_API_KEY || '').trim();
-  if (primary) keys.push(primary);
+  const addKey = (candidate: string) => {
+    const trimmed = candidate.trim();
+    if (trimmed && !keys.includes(trimmed)) {
+      keys.push(trimmed);
+    }
+  };
 
-  const extra = (process.env.GEMINI_API_KEYS || '').trim();
+  if (sourceEnv.GEMINI_API_KEY) {
+    addKey(sourceEnv.GEMINI_API_KEY);
+  }
+
+  const numberedVars = Object.entries(sourceEnv)
+    .filter(([name, value]) => /^GEMINI_API_KEY_(\d+)$/i.test(name) && Boolean(value?.trim()))
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+
+  for (const [, value] of numberedVars) {
+    if (value) addKey(value);
+  }
+
+  const extra = (sourceEnv.GEMINI_API_KEYS || '').trim();
   if (extra) {
     for (const part of extra.split(/[\s,;]+/)) {
-      const k = part.trim();
-      if (k && !keys.includes(k)) keys.push(k);
+      addKey(part);
     }
   }
   return keys;
 }
 
-function parseOrigins(raw: string): string[] {
-  return raw
-    .split(',')
-    .map((item) => item.trim().replace(/\/+$/, ''))
-    .filter(Boolean);
+export function normalizeCorsOrigin(raw: string): string | null {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  if (trimmed === '*') return '*';
+
+  if (trimmed.includes('*.')) {
+    const withScheme = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : `https://${trimmed}`;
+    const match = withScheme.match(/^(https?):\/\/([^/]+)/i);
+    if (!match) return null;
+    return `${match[1].toLowerCase()}://${match[2].toLowerCase()}`;
+  }
+
+  const withScheme = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(trimmed)
+      ? `http://${trimmed}`
+      : `https://${trimmed}`;
+
+  try {
+    return new URL(withScheme).origin;
+  } catch {
+    return null;
+  }
+}
+
+export function parseOrigins(raw: string): string[] {
+  const origins: string[] = [];
+  for (const item of raw.split(',')) {
+    const normalized = normalizeCorsOrigin(item);
+    if (normalized && !origins.includes(normalized)) {
+      origins.push(normalized);
+    }
+  }
+  return origins;
 }
 
 const databaseUrl = (process.env.DATABASE_URL || '').trim();

@@ -11,9 +11,35 @@ import type {
   TelegramGroupVerification,
 } from '../types/course';
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '')
-  .trim()
-  .replace(/\/+$/, '');
+function resolveApiBaseUrl(rawValue: string | undefined): string {
+  const trimmed = (rawValue || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+
+  const withScheme = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(trimmed)
+      ? `http://${trimmed}`
+      : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(withScheme);
+    const isLocalHost =
+      parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (
+      typeof window !== 'undefined' &&
+      window.location.protocol === 'https:' &&
+      parsed.protocol === 'http:' &&
+      !isLocalHost
+    ) {
+      parsed.protocol = 'https:';
+    }
+    return parsed.origin;
+  } catch {
+    return trimmed;
+  }
+}
+
+const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
 function apiUrl(endpointPath: string): string {
   return `${API_BASE_URL}${endpointPath}`;
@@ -29,23 +55,104 @@ export class ApiError extends Error {
   }
 }
 
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function buildNetworkError(endpointPath: string): ApiError {
+  if (API_BASE_URL) {
+    return new ApiError(
+      `Cannot connect to backend (${API_BASE_URL}) for ${endpointPath}. If the Render free tier was sleeping, wait 30-50 seconds and refresh; otherwise verify Render status and CORS_ALLOWED_ORIGINS.`,
+      0
+    );
+  }
+  const isRemoteHttps =
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:' &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1';
+  if (isRemoteHttps) {
+    return new ApiError(
+      'VITE_API_BASE_URL is not configured in Vercel Environment Variables. Set it to your Render backend URL and redeploy.',
+      0
+    );
+  }
+  return new ApiError(
+    `Cannot reach local backend API (${endpointPath}). Start both backend and frontend with "npm run dev".`,
+    0
+  );
+}
+
 async function requestJson<T>(
   endpointPath: string,
   init?: RequestInit
 ): Promise<T> {
-  const response = await fetch(apiUrl(endpointPath), init);
+  const method = (init?.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 3 : 1;
+  let response: Response | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      response = await fetch(apiUrl(endpointPath), init);
+    } catch {
+      if (attempt < maxAttempts) {
+        await waitMs(attempt * 2000);
+        continue;
+      }
+      throw buildNetworkError(endpointPath);
+    }
+
+    if (
+      attempt < maxAttempts &&
+      (response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504)
+    ) {
+      await waitMs(attempt * 2000);
+      continue;
+    }
+
+    break;
+  }
+
+  if (!response) {
+    throw buildNetworkError(endpointPath);
+  }
+
+  const rawText = await response.text();
   let payload: unknown = null;
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
+  if (rawText) {
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      payload = null;
+    }
   }
 
   if (!response.ok) {
-    const errMsg =
-      (payload as { error?: string } | null)?.error ||
-      `Request failed with HTTP ${response.status}`;
-    throw new ApiError(errMsg, response.status);
+    const payloadError = (payload as { error?: string } | null)?.error;
+    if (payloadError) {
+      throw new ApiError(payloadError, response.status);
+    }
+    if (response.status === 500 && !API_BASE_URL && !rawText.trim()) {
+      throw new ApiError(
+        'Local backend server (port 3001) returned HTTP 500 because it is not reachable. Start both servers with "npm run dev".',
+        500
+      );
+    }
+    throw new ApiError(`Request failed with HTTP ${response.status}`, response.status);
+  }
+
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (
+    payload === null &&
+    (contentType.includes('text/html') ||
+      rawText.trimStart().startsWith('<!doctype html'))
+  ) {
+    throw new ApiError(
+      'Frontend received HTML instead of API JSON. Set VITE_API_BASE_URL in Vercel Environment Variables to your Render backend URL and redeploy.',
+      502
+    );
   }
 
   return payload as T;

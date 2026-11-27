@@ -36,6 +36,13 @@ test.after(() => {
 });
 
 test('HTTP API health, CORS, Cloudinary upload/preview, 6082520260/5 mapping, protected cron tick, and cleanup', async () => {
+  // 0. Root GET / returns clean API metadata JSON instead of "Cannot GET /"
+  const rootRes = await fetch(`${baseUrl}/`);
+  assert.equal(rootRes.status, 200);
+  const rootJson = (await rootRes.json()) as Record<string, unknown>;
+  assert.equal(rootJson.ok, true);
+  assert.equal(rootJson.service, 'course-to-telegram-api');
+
   // 1. /health and /api/health return DB + service status without leaking secrets
   const healthRes = await fetch(`${baseUrl}/health`);
   assert.equal(healthRes.status, 200);
@@ -255,4 +262,42 @@ test('HTTP API health, CORS, Cloudinary upload/preview, 6082520260/5 mapping, pr
   assert.equal(delRes.status, 200);
   assert.equal(storage.files.has(uploaded.course.source_public_id), false);
   assert.equal(storage.files.has(storedLesson.publicId), false);
+});
+
+test('CORS supports Vercel preview deployments, normalized entries, and safe empty-origin fallback', async () => {
+  const prevOrigins = [...env.corsAllowedOrigins];
+  const prevNodeEnv = env.nodeEnv;
+
+  try {
+    env.nodeEnv = 'production';
+    env.corsAllowedOrigins = ['https://my-course-ui.vercel.app/'];
+
+    const previewOk = await fetch(`${baseUrl}/health`, {
+      headers: { Origin: 'https://my-course-ui-git-main-team.vercel.app' },
+    });
+    assert.equal(previewOk.status, 200);
+    assert.equal(
+      previewOk.headers.get('access-control-allow-origin'),
+      'https://my-course-ui-git-main-team.vercel.app'
+    );
+
+    const otherAppBlocked = await fetch(`${baseUrl}/health`, {
+      headers: { Origin: 'https://other-app.vercel.app' },
+    });
+    assert.equal(otherAppBlocked.status, 403);
+
+    env.corsAllowedOrigins = [];
+    const fallbackVercelOk = await fetch(`${baseUrl}/health`, {
+      headers: { Origin: 'https://deployed-frontend.vercel.app' },
+    });
+    assert.equal(fallbackVercelOk.status, 200);
+
+    const fallbackEvilBlocked = await fetch(`${baseUrl}/health`, {
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    assert.equal(fallbackEvilBlocked.status, 403);
+  } finally {
+    env.corsAllowedOrigins = prevOrigins;
+    env.nodeEnv = prevNodeEnv;
+  }
 });

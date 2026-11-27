@@ -200,9 +200,9 @@ After deploying all services:
 
 | Symptom | Likely Cause | Resolution |
 |---|---|---|
-| `Origin not allowed by CORS` (`403`) | `CORS_ALLOWED_ORIGINS` on Render misses Vercel URL or has a trailing `/` | Set exact `https://your-app.vercel.app` (no trailing slash) in Render `CORS_ALLOWED_ORIGINS`. |
+| `Origin not allowed by CORS` (`403`) or `Failed to fetch` | `CORS_ALLOWED_ORIGINS` on Render misses Vercel URL, or Render free tier is waking from sleep | Set `https://your-app.vercel.app` in Render `CORS_ALLOWED_ORIGINS` (no trailing `/`), check `VITE_API_BASE_URL` on Vercel and redeploy, or wait ~30-50s for Render cold start. |
 | `401 Unauthorized` on GitHub Actions cron step | `RENDER_CRON_SECRET` in GitHub does not match `CRON_SECRET` on Render | Re-save matching random secret values in both GitHub Secrets and Render Env Vars. |
-| Health check timeout during GitHub Action | Render free tier took >60s cold starting or crashed on boot | Check Render Logs for missing `DATABASE_URL`, `GEMINI_KEY_ENCRYPTION_SECRET`, or migration errors. |
+| Health check timeout during GitHub Action | Render free tier took >60s cold starting or crashed on boot | Check Render Logs for missing `DATABASE_URL`, `GEMINI_KEY_ENCRYPTION_SECRET`, or migration errors. Visiting `/` or `/health` on Render returns API status JSON. |
 | `extract.py` fails on Render with `No module named pymupdf` | Deployed using Node native build instead of `Dockerfile` | Switch Render service **Runtime** to `Docker` using `./Dockerfile`. |
 | Cloudinary fetch `401` / `403` | `CLOUDINARY_API_SECRET` wrong or strict delivery setting | Verify all three `CLOUDINARY_*` env vars on Render and ensure server clock is accurate. |
 | Neon SSL or connection error | Missing `?sslmode=require` or wrong pooled vs direct URL | Copy fresh `DATABASE_URL` (pooled) and `DATABASE_DIRECT_URL` (direct) with `?sslmode=require` from Neon. |

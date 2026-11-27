@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { setGeminiExecutorForTest } from '../src/ai/geminiClient.js';
 import { createApp } from '../src/app.js';
-import { env } from '../src/config/env.js';
+import { env, parseEnvApiKeys } from '../src/config/env.js';
 import { setDbExecutorForTest } from '../src/db/connection.js';
 import {
   addGeminiKey,
@@ -172,4 +172,23 @@ test('HTTP /api/gemini-keys and /api/ai/chat endpoints validate, mask, and remov
   });
   assert.equal(delRes.status, 200);
   assert.equal((await listGeminiKeys()).length, 0);
+});
+
+test('parseEnvApiKeys collects GEMINI_API_KEY, GEMINI_API_KEY_1..N, and GEMINI_API_KEYS in numeric order', () => {
+  const parsed = parseEnvApiKeys({
+    GEMINI_API_KEY: 'key-primary',
+    GEMINI_API_KEY_10: 'key-ten',
+    GEMINI_API_KEY_2: 'key-two',
+    GEMINI_API_KEY_1: 'key-one',
+    GEMINI_API_KEYS: 'key-two, key-extra',
+    GEMINI_KEY_ENCRYPTION_SECRET: 'must-not-be-treated-as-api-key',
+  });
+
+  assert.deepEqual(parsed, [
+    'key-primary',
+    'key-one',
+    'key-two',
+    'key-ten',
+    'key-extra',
+  ]);
 });
