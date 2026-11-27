@@ -1,0 +1,36 @@
+{
+  "name": "telegram-course-delivery",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n server,client -c cyan,green \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "tsx watch server/src/index.ts",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm run build:server && npm --prefix client run build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "start": "node server/dist/index.js",
+    "db:migrate": "node server/dist/db/migrate.js",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && npm --prefix client run typecheck",
+    "test": "tsx --test server/tests/*.test.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "cloudinary": "^2.11.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^5.0.0",
+    "multer": "^2.0.0",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/multer": "^2.0.0",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

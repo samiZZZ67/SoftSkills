@@ -1,0 +1,554 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Router } from 'express';
+import multer from 'multer';
+import {
+  detectTopicsFromCourseMaterial,
+  generateAndStartCourse,
+  isCourseGenerating,
+} from '../ai/lessonGenerator.js';
+import { env } from '../config/env.js';
+import {
+  createCourse,
+  deleteCourse,
+  getCourseById,
+  listCourses,
+  replaceCourseTopics,
+  updateCourseConfig,
+  type TopicMappingInput,
+} from '../db/courseRepo.js';
+import {
+  deleteNonDeliveredLessons,
+  findNextPendingStudyDay,
+  listDeliveryLogs,
+  listLessonsByCourse,
+} from '../db/lessonRepo.js';
+import {
+  inspectPdf,
+  parseMarkdownPages,
+} from '../extractor/pdfExtractor.js';
+import { runSchedulerTick } from '../scheduler/deliveryScheduler.js';
+import {
+  computeInitialScheduleIso,
+  isValidTimeZone,
+  normalizeDailySendTime,
+} from '../scheduler/scheduleMath.js';
+import { getStorage } from '../storage/cloudinaryStorage.js';
+import { assertValidTopicThreadId } from '../telegram/telegramClient.js';
+import { parseTelegramIdentifier } from '../telegram/telegramIdentifier.js';
+
+const uploadTmpRoot = path.join(os.tmpdir(), 'course-uploads-tmp');
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      fs.mkdirSync(uploadTmpRoot, { recursive: true });
+      cb(null, uploadTmpRoot);
+    },
+    filename: (_req, file, cb) => {
+      const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
+      cb(null, `${Date.now()}_${crypto.randomUUID().slice(0, 8)}_${safeName}`);
+    },
+  }),
+  limits: {
+    fileSize: 80 * 1024 * 1024, // 80 MB streamed directly to disk then Cloudinary
+  },
+});
+
+export const coursesRouter = Router();
+
+coursesRouter.get('/', async (_req, res, next) => {
+  try {
+    const courses = await listCourses();
+    res.json({ courses });
+  } catch (err) {
+    next(err);
+  }
+});
+
+coursesRouter.post('/upload', upload.single('file'), async (req, res) => {
+  const uploadedFile = req.file;
+  if (!uploadedFile) {
+    res.status(400).json({ error: 'Please upload a PDF or Markdown (.md) file.' });
+    return;
+  }
+
+  const ext = path.extname(uploadedFile.originalname).toLowerCase();
+  if (ext !== '.pdf' && ext !== '.md' && ext !== '.markdown') {
+    fs.rmSync(uploadedFile.path, { force: true });
+    res.status(400).json({
+      error: 'Unsupported file format. Only .pdf and .md files are accepted.',
+    });
+    return;
+  }
+
+  const courseId = crypto.randomUUID();
+  const storage = getStorage();
+
+  try {
+    const sourceType = ext === '.pdf' ? 'pdf' : 'md';
+    let totalPages = 1;
+    let startPage = 1;
+    let endPage = 1;
+
+    if (sourceType === 'pdf') {
+      const scan = await inspectPdf(uploadedFile.path);
+      totalPages = scan.pages;
+      startPage = 1;
+      endPage = totalPages;
+    } else {
+      const mdText = fs.readFileSync(uploadedFile.path, 'utf-8');
+      const parsed = parseMarkdownPages(mdText);
+      totalPages = parsed.totalPages;
+      startPage = parsed.hasPageMarkers ? parsed.minPage : 1;
+      endPage = parsed.hasPageMarkers ? parsed.maxPage : 1;
+    }
+
+    const stored = await storage.uploadRawFromFile({
+      filePath: uploadedFile.path,
+      folder: `courses/${courseId}`,
+      filename: uploadedFile.originalname,
+    });
+
+    const defaultName =
+      (typeof req.body?.name === 'string' && req.body.name.trim()) ||
+      path.basename(uploadedFile.originalname, ext).replace(/[_-]+/g, ' ').trim();
+
+    const course = await createCourse({
+      id: courseId,
+      name: defaultName || 'Untitled Course',
+      source_type: sourceType,
+      original_filename: uploadedFile.originalname,
+      source_public_id: stored.publicId,
+      source_resource_type: stored.resourceType,
+      source_url: stored.url,
+      total_pages: totalPages,
+      start_page: startPage,
+      end_page: endPage,
+      total_days: Math.min(14, Math.max(1, endPage - startPage + 1)),
+      daily_send_time: '09:00',
+      timezone: env.defaultTimezone,
+      day_numbering_mode: 'topic',
+    });
+
+    res.status(201).json({ course });
+  } catch (err) {
+    await storage.deleteCourseFolder(courseId).catch(() => {});
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ error: `Failed to process uploaded file: ${message}` });
+  } finally {
+    fs.rmSync(uploadedFile.path, { force: true });
+  }
+});
+
+coursesRouter.get('/:id', async (req, res, next) => {
+  try {
+    const course = await getCourseById(req.params.id);
+    if (!course) {
+      res.status(404).json({ error: 'Course not found.' });
+      return;
+    }
+    const [lessons, deliveryLogs] = await Promise.all([
+      listLessonsByCourse(course.id),
+      listDeliveryLogs(course.id, 100),
+    ]);
+    res.json({ course, lessons, deliveryLogs });
+  } catch (err) {
+    next(err);
+  }
+});
+
+coursesRouter.patch('/:id', async (req, res) => {
+  const course = await getCourseById(req.params.id);
+  if (!course) {
+    res.status(404).json({ error: 'Course not found.' });
+    return;
+  }
+
+  const body = req.body as Record<string, unknown>;
+  try {
+    const startPage =
+      body.start_page !== undefined ? Number(body.start_page) : course.start_page;
+    const endPage =
+      body.end_page !== undefined ? Number(body.end_page) : course.end_page;
+    const totalDays =
+      body.total_days !== undefined ? Number(body.total_days) : course.total_days;
+
+    if (!Number.isInteger(startPage) || startPage < 1) {
+      res.status(400).json({ error: 'Starting page must be a positive integer.' });
+      return;
+    }
+    if (
+      !Number.isInteger(endPage) ||
+      endPage < startPage ||
+      endPage > course.total_pages
+    ) {
+      res.status(400).json({
+        error: `Ending page must be between ${startPage} and ${course.total_pages}.`,
+      });
+      return;
+    }
+    if (!Number.isInteger(totalDays) || totalDays < 1 || totalDays > 365) {
+      res
+        .status(400)
+        .json({ error: 'Total study days must be an integer between 1 and 365.' });
+      return;
+    }
+
+    const dailySendTime =
+      typeof body.daily_send_time === 'string'
+        ? normalizeDailySendTime(body.daily_send_time)
+        : course.daily_send_time;
+
+    const timezone =
+      typeof body.timezone === 'string' && body.timezone.trim()
+        ? body.timezone.trim()
+        : course.timezone;
+    if (!isValidTimeZone(timezone)) {
+      res.status(400).json({ error: `Invalid timezone: "${timezone}".` });
+      return;
+    }
+
+    const dayNumberingMode =
+      body.day_numbering_mode === 'course' || body.day_numbering_mode === 'topic'
+        ? body.day_numbering_mode
+        : course.day_numbering_mode;
+
+    const rangeChanged =
+      startPage !== course.start_page || endPage !== course.end_page;
+    const planInputsChanged =
+      rangeChanged ||
+      totalDays !== course.total_days ||
+      dayNumberingMode !== course.day_numbering_mode;
+
+    if (planInputsChanged) {
+      await deleteNonDeliveredLessons(course.id);
+    }
+
+    let resolvedChatId = course.telegram_chat_id;
+    let groupImpliedThreadId: number | null = null;
+    if (typeof body.telegram_chat_id === 'string') {
+      const rawChat = body.telegram_chat_id.trim();
+      if (!rawChat) {
+        resolvedChatId = '';
+      } else {
+        const parsedGroup = parseTelegramIdentifier(rawChat);
+        resolvedChatId = parsedGroup.chatId;
+        groupImpliedThreadId = parsedGroup.messageThreadId;
+      }
+    }
+
+    let normalizedTopics: TopicMappingInput[] | null = null;
+    if (Array.isArray(body.topics)) {
+      const rawTopics = body.topics as Array<
+        TopicMappingInput & { telegram_identifier?: unknown }
+      >;
+      normalizedTopics = rawTopics.map((t) => {
+        if (!t.course_topic_name || !t.course_topic_name.trim()) {
+          throw new Error('Every mapped topic must have a course topic name.');
+        }
+
+        const rawIdent =
+          typeof t.telegram_identifier === 'string' &&
+          t.telegram_identifier.trim() !== ''
+            ? t.telegram_identifier.trim()
+            : null;
+
+        let threadId: number | null = null;
+        if (rawIdent !== null) {
+          if (rawIdent.includes('/') || rawIdent.includes('t.me/')) {
+            const parsedTopic = parseTelegramIdentifier(rawIdent);
+            if (parsedTopic.messageThreadId === null) {
+              throw new Error(
+                `Topic "${t.course_topic_name}" identifier "${rawIdent}" must include a topic thread ID (e.g., 6082520260/5).`
+              );
+            }
+            if (!resolvedChatId) {
+              resolvedChatId = parsedTopic.chatId;
+            } else if (resolvedChatId !== parsedTopic.chatId) {
+              throw new Error(
+                `Topic "${t.course_topic_name}" belongs to group ${parsedTopic.chatId}, which does not match course group ${resolvedChatId}.`
+              );
+            }
+            threadId = parsedTopic.messageThreadId;
+          } else {
+            threadId = assertValidTopicThreadId(rawIdent, t.course_topic_name);
+          }
+        } else if (
+          t.message_thread_id !== undefined &&
+          t.message_thread_id !== null &&
+          String(t.message_thread_id).trim() !== ''
+        ) {
+          const rawVal = String(t.message_thread_id).trim();
+          if (rawVal.includes('/') || rawVal.includes('t.me/')) {
+            const parsedTopic = parseTelegramIdentifier(rawVal);
+            if (parsedTopic.messageThreadId === null) {
+              throw new Error(
+                `Topic "${t.course_topic_name}" identifier "${rawVal}" must include a topic thread ID.`
+              );
+            }
+            if (!resolvedChatId) {
+              resolvedChatId = parsedTopic.chatId;
+            } else if (resolvedChatId !== parsedTopic.chatId) {
+              throw new Error(
+                `Topic "${t.course_topic_name}" belongs to group ${parsedTopic.chatId}, which does not match course group ${resolvedChatId}.`
+              );
+            }
+            threadId = parsedTopic.messageThreadId;
+          } else {
+            threadId = assertValidTopicThreadId(rawVal, t.course_topic_name);
+          }
+        }
+
+        return {
+          id: t.id,
+          course_topic_name: t.course_topic_name,
+          topic_slug: t.topic_slug,
+          telegram_topic_name: t.telegram_topic_name,
+          message_thread_id: threadId,
+        };
+      });
+
+      if (groupImpliedThreadId !== null && normalizedTopics.length === 1) {
+        if (normalizedTopics[0].message_thread_id === null) {
+          normalizedTopics[0].message_thread_id = groupImpliedThreadId;
+        }
+      }
+    }
+
+    const updated = await updateCourseConfig(course.id, {
+      name:
+        typeof body.name === 'string' && body.name.trim()
+          ? body.name
+          : course.name,
+      start_page: startPage,
+      end_page: endPage,
+      total_days: totalDays,
+      daily_send_time: dailySendTime,
+      timezone,
+      day_numbering_mode: dayNumberingMode,
+      telegram_chat_id: resolvedChatId,
+      telegram_group_name:
+        typeof body.telegram_group_name === 'string'
+          ? body.telegram_group_name
+          : course.telegram_group_name,
+      extracted_md_public_id: rangeChanged
+        ? null
+        : course.extracted_md_public_id,
+      extracted_md_resource_type: rangeChanged
+        ? null
+        : course.extracted_md_resource_type,
+      extracted_md_url: rangeChanged ? null : course.extracted_md_url,
+      status:
+        planInputsChanged && course.status === 'ready'
+          ? 'draft'
+          : course.status,
+    });
+
+    if (normalizedTopics) {
+      await replaceCourseTopics(course.id, normalizedTopics);
+    }
+
+    res.json({ course: (await getCourseById(course.id)) || updated });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ error: message });
+  }
+});
+
+coursesRouter.post('/:id/detect-topics', async (req, res) => {
+  const course = await getCourseById(req.params.id);
+  if (!course) {
+    res.status(404).json({ error: 'Course not found.' });
+    return;
+  }
+
+  try {
+    const detected = await detectTopicsFromCourseMaterial(course);
+    res.json({ topics: detected });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ error: message });
+  }
+});
+
+async function validateCourseReadyToStart(
+  courseId: string
+): Promise<string | null> {
+  const course = await getCourseById(courseId);
+  if (!course) return 'Course not found.';
+  if (!course.telegram_chat_id.trim()) {
+    return 'Telegram Group ID is required before generating or starting.';
+  }
+  if (course.topics.length === 0) {
+    return 'Map at least one course topic to a Telegram forum topic ID.';
+  }
+  for (const topic of course.topics) {
+    try {
+      assertValidTopicThreadId(
+        topic.message_thread_id,
+        topic.course_topic_name
+      );
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+  return null;
+}
+
+coursesRouter.post('/:id/start', async (req, res) => {
+  const course = await getCourseById(req.params.id);
+  if (!course) {
+    res.status(404).json({ error: 'Course not found.' });
+    return;
+  }
+
+  const validationError = await validateCourseReadyToStart(course.id);
+  if (validationError) {
+    res.status(400).json({ error: validationError });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    sendFirstDayImmediately?: boolean;
+    regenerateAll?: boolean;
+  };
+  const sendFirstDayImmediately = body.sendFirstDayImmediately !== false;
+
+  const existingLessons = await listLessonsByCourse(course.id);
+  const allGenerated =
+    existingLessons.length > 0 &&
+    existingLessons.every(
+      (l) => l.status === 'ready' || l.status === 'delivered'
+    );
+
+  if (allGenerated && !body.regenerateAll) {
+    const nextDue = await findNextPendingStudyDay(course.id);
+    if (nextDue === null) {
+      const completed = await updateCourseConfig(course.id, {
+        status: 'completed',
+        next_due_day: null,
+        next_delivery_at: null,
+      });
+      res.json({ course: completed, generating: false });
+      return;
+    }
+
+    const nextDeliveryAt = computeInitialScheduleIso(
+      course.daily_send_time,
+      course.timezone,
+      sendFirstDayImmediately
+    );
+    const active = await updateCourseConfig(course.id, {
+      status: 'active',
+      next_due_day: nextDue,
+      next_delivery_at: nextDeliveryAt,
+      last_error: null,
+    });
+
+    if (sendFirstDayImmediately) {
+      void runSchedulerTick().catch(() => {});
+    }
+
+    res.json({ course: active, generating: false });
+    return;
+  }
+
+  if (isCourseGenerating(course.id)) {
+    res.status(409).json({
+      error: 'Course lesson generation is already running.',
+      course,
+    });
+    return;
+  }
+
+  void generateAndStartCourse(course.id, {
+    startCourseAfterGeneration: true,
+    sendFirstDayImmediately,
+  })
+    .then(() => {
+      if (sendFirstDayImmediately) {
+        void runSchedulerTick().catch(() => {});
+      }
+    })
+    .catch((err) => {
+      console.error(`[course ${course.id}] Generation failed:`, err);
+    });
+
+  const updated = await getCourseById(course.id);
+  res.status(202).json({ course: updated, generating: true });
+});
+
+coursesRouter.post('/:id/pause', async (req, res) => {
+  const course = await getCourseById(req.params.id);
+  if (!course) {
+    res.status(404).json({ error: 'Course not found.' });
+    return;
+  }
+  if (course.status !== 'active') {
+    res.status(400).json({ error: 'Only an active course can be paused.' });
+    return;
+  }
+  const updated = await updateCourseConfig(course.id, { status: 'paused' });
+  res.json({ course: updated });
+});
+
+coursesRouter.post('/:id/resume', async (req, res) => {
+  const course = await getCourseById(req.params.id);
+  if (!course) {
+    res.status(404).json({ error: 'Course not found.' });
+    return;
+  }
+  if (course.status !== 'paused') {
+    res.status(400).json({ error: 'Only a paused course can be resumed.' });
+    return;
+  }
+
+  const nextDue = await findNextPendingStudyDay(course.id);
+  if (nextDue === null) {
+    const completed = await updateCourseConfig(course.id, {
+      status: 'completed',
+      next_due_day: null,
+      next_delivery_at: null,
+    });
+    res.json({ course: completed });
+    return;
+  }
+
+  let nextDeliveryAt = course.next_delivery_at;
+  if (!nextDeliveryAt || Date.parse(nextDeliveryAt) <= Date.now()) {
+    nextDeliveryAt = computeInitialScheduleIso(
+      course.daily_send_time,
+      course.timezone,
+      false
+    );
+  }
+
+  const updated = await updateCourseConfig(course.id, {
+    status: 'active',
+    next_due_day: nextDue,
+    next_delivery_at: nextDeliveryAt,
+  });
+  res.json({ course: updated });
+});
+
+coursesRouter.delete('/:id', async (req, res) => {
+  const course = await getCourseById(req.params.id);
+  if (!course) {
+    res.status(404).json({ error: 'Course not found.' });
+    return;
+  }
+  if (isCourseGenerating(course.id)) {
+    res
+      .status(409)
+      .json({ error: 'Cannot delete course while generation is running.' });
+    return;
+  }
+
+  await getStorage().deleteCourseFolder(course.id).catch(() => {});
+  await deleteCourse(course.id);
+
+  res.json({ deleted: true });
+});

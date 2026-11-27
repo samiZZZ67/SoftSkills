@@ -1,0 +1,98 @@
+name: Render Wake-up and Due Lesson Scheduler
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: render-wake-cron
+  cancel-in-progress: false
+
+jobs:
+  wake-and-tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+
+    steps:
+      - name: Validate required secrets
+        env:
+          RENDER_BACKEND_URL: ${{ secrets.RENDER_BACKEND_URL }}
+          RENDER_CRON_SECRET: ${{ secrets.RENDER_CRON_SECRET }}
+        run: |
+          if [ -z "$RENDER_BACKEND_URL" ]; then
+            echo "::error::RENDER_BACKEND_URL secret is not set."
+            exit 1
+          fi
+          if [ -z "$RENDER_CRON_SECRET" ]; then
+            echo "::error::RENDER_CRON_SECRET secret is not set."
+            exit 1
+          fi
+
+      - name: Wake Render backend health endpoint
+        env:
+          RENDER_BACKEND_URL: ${{ secrets.RENDER_BACKEND_URL }}
+        run: |
+          BASE_URL="${RENDER_BACKEND_URL%/}"
+          MAX_ATTEMPTS=6
+          ATTEMPT=1
+
+          while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
+            echo "Health probe attempt $ATTEMPT/$MAX_ATTEMPTS..."
+            HTTP_CODE=$(curl -sS -o /tmp/health.json -w "%{http_code}" --max-time 60 "${BASE_URL}/health" || echo "000")
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "Backend is awake and healthy (HTTP 200)."
+              cat /tmp/health.json
+              echo ""
+              exit 0
+            fi
+            echo "Health probe returned HTTP $HTTP_CODE (likely cold start or booting)."
+            if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
+              sleep 15
+            fi
+            ATTEMPT=$((ATTEMPT + 1))
+          done
+
+          echo "::error::Render backend failed to become healthy after $MAX_ATTEMPTS attempts."
+          exit 1
+
+      - name: Trigger protected due-lesson cron tick
+        env:
+          RENDER_BACKEND_URL: ${{ secrets.RENDER_BACKEND_URL }}
+          RENDER_CRON_SECRET: ${{ secrets.RENDER_CRON_SECRET }}
+        run: |
+          BASE_URL="${RENDER_BACKEND_URL%/}"
+          MAX_ATTEMPTS=3
+          ATTEMPT=1
+
+          while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
+            echo "Cron tick attempt $ATTEMPT/$MAX_ATTEMPTS..."
+            HTTP_CODE=$(curl -sS -o /tmp/cron.json -w "%{http_code}" --max-time 90 \
+              -X POST \
+              -H "Authorization: Bearer ${RENDER_CRON_SECRET}" \
+              -H "Content-Type: application/json" \
+              "${BASE_URL}/api/internal/cron/tick" || echo "000")
+
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "Scheduled tick completed successfully (HTTP 200):"
+              cat /tmp/cron.json
+              echo ""
+              exit 0
+            fi
+
+            if [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "503" ]; then
+              echo "::error::Cron authentication/configuration failed (HTTP $HTTP_CODE)."
+              cat /tmp/cron.json || true
+              exit 1
+            fi
+
+            echo "Transient failure on cron tick (HTTP $HTTP_CODE)."
+            if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
+              sleep 10
+            fi
+            ATTEMPT=$((ATTEMPT + 1))
+          done
+
+          echo "::error::Cron tick failed after $MAX_ATTEMPTS attempts."
+          cat /tmp/cron.json || true
+          exit 1

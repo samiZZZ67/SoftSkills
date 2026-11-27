@@ -1,0 +1,146 @@
+import { Router } from 'express';
+import { regenerateSingleLesson } from '../ai/lessonGenerator.js';
+import { getCourseById } from '../db/courseRepo.js';
+import {
+  getLessonById,
+  listDeliveryLogs,
+  listLessonsByCourse,
+} from '../db/lessonRepo.js';
+import {
+  deliverLessonManually,
+  deliverStudyDayNow,
+} from '../scheduler/deliveryScheduler.js';
+import { getStorage } from '../storage/cloudinaryStorage.js';
+
+export const lessonsRouter = Router();
+
+lessonsRouter.get('/:id/content', async (req, res) => {
+  const lesson = await getLessonById(req.params.id);
+  if (!lesson) {
+    res.status(404).json({ error: 'Lesson not found.' });
+    return;
+  }
+  if (!lesson.has_content || !lesson.cloudinary_public_id) {
+    res.json({ lesson, markdown_content: '' });
+    return;
+  }
+
+  try {
+    const markdown = await getStorage().fetchRawText({
+      publicId: lesson.cloudinary_public_id,
+      resourceType: 'raw',
+    });
+    res.json({ lesson, markdown_content: markdown });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(502).json({ error: `Failed to load lesson from storage: ${message}` });
+  }
+});
+
+lessonsRouter.get('/:id/markdown', async (req, res) => {
+  const lesson = await getLessonById(req.params.id);
+  if (!lesson) {
+    res.status(404).json({ error: 'Lesson not found.' });
+    return;
+  }
+  if (!lesson.has_content || !lesson.cloudinary_public_id) {
+    res.status(404).json({ error: 'Lesson Markdown file has not been generated yet.' });
+    return;
+  }
+
+  try {
+    const markdown = await getStorage().fetchRawText({
+      publicId: lesson.cloudinary_public_id,
+      resourceType: 'raw',
+    });
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${lesson.filename}"`
+    );
+    res.send(markdown);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(502).json({ error: `Failed to download lesson: ${message}` });
+  }
+});
+
+lessonsRouter.post('/:id/regenerate', async (req, res) => {
+  const lesson = await getLessonById(req.params.id);
+  if (!lesson) {
+    res.status(404).json({ error: 'Lesson not found.' });
+    return;
+  }
+
+  try {
+    const updated = await regenerateSingleLesson(lesson.id);
+    res.json({ lesson: updated });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ error: message });
+  }
+});
+
+lessonsRouter.post('/:id/send-now', async (req, res) => {
+  try {
+    const result = await deliverLessonManually(req.params.id);
+    const lesson = await getLessonById(req.params.id);
+    const course = lesson ? await getCourseById(lesson.course_id) : null;
+    const deliveryLogs = lesson
+      ? await listDeliveryLogs(lesson.course_id, 100)
+      : [];
+
+    if (!result.ok) {
+      res.status(502).json({
+        error: result.error || 'Telegram delivery failed.',
+        lesson,
+        course,
+        deliveryLogs,
+      });
+      return;
+    }
+
+    res.json({ ok: true, lesson, course, deliveryLogs });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ error: message });
+  }
+});
+
+lessonsRouter.post('/course/:courseId/send-day/:studyDay', async (req, res) => {
+  const courseId = req.params.courseId;
+  const studyDay = Number(req.params.studyDay);
+  if (!Number.isInteger(studyDay) || studyDay < 1) {
+    res.status(400).json({ error: 'Invalid study day.' });
+    return;
+  }
+
+  try {
+    const result = await deliverStudyDayNow(
+      courseId,
+      studyDay,
+      'manual_override'
+    );
+    const [course, lessons, deliveryLogs] = await Promise.all([
+      getCourseById(courseId),
+      listLessonsByCourse(courseId),
+      listDeliveryLogs(courseId, 100),
+    ]);
+
+    if (result.failedCount > 0 && result.deliveredCount === 0) {
+      res.status(502).json({
+        error: result.errors.join('; ') || 'Telegram delivery failed.',
+        result,
+        course,
+        lessons,
+        deliveryLogs,
+      });
+      return;
+    }
+
+    res.json({ result, course, lessons, deliveryLogs });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ error: message });
+  }
+});

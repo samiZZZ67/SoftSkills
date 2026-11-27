@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.*
+!.env.example
+client/.env
+client/.env.*
+!client/.env.example
+data/
+dist/
+server/dist/
+client/dist/
+__pycache__/
+*.pyc
+*.log
+.DS_Store
