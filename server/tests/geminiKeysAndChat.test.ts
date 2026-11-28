@@ -294,3 +294,121 @@ test('Gemini quota exhaustion automatically rotates Gemini keys then falls back 
     await removeGeminiKey(q2.id);
   }
 });
+
+test('Separate Chat and Concept Generation model settings route independently and short-circuit model 404 errors', async () => {
+  const g1 = await addAiKey({
+    provider: 'gemini',
+    apiKey: 'AIzaSySplitTaskGeminiKey1111111111',
+    label: 'Gemini Split 1',
+  });
+  const g2 = await addAiKey({
+    provider: 'gemini',
+    apiKey: 'AIzaSySplitTaskGeminiKey2222222222',
+    label: 'Gemini Split 2',
+  });
+  const q1 = await addAiKey({
+    provider: 'groq',
+    apiKey: 'gsk_SplitTaskGroqKey11111111111111',
+    label: 'Groq Split 1',
+  });
+
+  // Configure Groq for fast Chat and Gemini 2.5 Flash for Concept Generation
+  const patchRes = await fetch(`${baseUrl}/api/ai-keys/settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chatProvider: 'groq',
+      chatModel: 'openai/gpt-oss-20b',
+      generationProvider: 'gemini',
+      generationModel: 'gemini-2.5-flash',
+    }),
+  });
+  assert.equal(patchRes.status, 200);
+  const patchJson = (await patchRes.json()) as {
+    chatSetting: { provider: string; model: string };
+    generationSetting: { provider: string; model: string };
+  };
+  assert.deepEqual(patchJson.chatSetting, {
+    provider: 'groq',
+    model: 'openai/gpt-oss-20b',
+  });
+  assert.deepEqual(patchJson.generationSetting, {
+    provider: 'gemini',
+    model: 'gemini-2.5-flash',
+  });
+
+  const healthRes = await fetch(`${baseUrl}/api/health`);
+  assert.equal(healthRes.status, 200);
+  const healthJson = (await healthRes.json()) as {
+    chatSetting: { provider: string; model: string };
+    generationSetting: { provider: string; model: string };
+  };
+  assert.deepEqual(healthJson.chatSetting, {
+    provider: 'groq',
+    model: 'openai/gpt-oss-20b',
+  });
+  assert.deepEqual(healthJson.generationSetting, {
+    provider: 'gemini',
+    model: 'gemini-2.5-flash',
+  });
+
+  const trace: string[] = [];
+  let modelErrorTriggered = false;
+  setGeminiExecutorForTest(async ({ model }) => {
+    trace.push(`gemini:${model}`);
+    if (modelErrorTriggered) {
+      throw new Error('404 models/nonexistent is not found for API version v1beta');
+    }
+    return 'Concept generated via Gemini';
+  });
+  setGroqExecutorForTest(async ({ model }) => {
+    trace.push(`groq:${model}`);
+    return 'Fast chat reply via Groq';
+  });
+
+  try {
+    // 1. Chat goes directly to Groq without calling Gemini first
+    const chatRes = await fetch(`${baseUrl}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Explain CSS Grid quickly', history: [] }),
+    });
+    assert.equal(chatRes.status, 200);
+    const chatJson = (await chatRes.json()) as {
+      reply: string;
+      provider: string;
+      model: string;
+    };
+    assert.equal(chatJson.reply, 'Fast chat reply via Groq');
+    assert.equal(chatJson.provider, 'groq');
+    assert.equal(chatJson.model, 'openai/gpt-oss-20b');
+    assert.deepEqual(trace, ['groq:openai/gpt-oss-20b']);
+
+    // 2. Concept generation goes directly to configured Gemini generation model
+    trace.length = 0;
+    const genOut = await generateWithGemini({
+      task: 'generation',
+      systemInstruction: 'sys',
+      prompt: 'Generate lesson concept',
+    });
+    assert.equal(genOut, 'Concept generated via Gemini');
+    assert.deepEqual(trace, ['gemini:gemini-2.5-flash']);
+
+    // 3. Model 404 short-circuits after 1 key instead of looping through all Gemini keys
+    trace.length = 0;
+    modelErrorTriggered = true;
+    const fallbackOut = await generateWithGemini({
+      task: 'generation',
+      systemInstruction: 'sys',
+      prompt: 'Fallback when model 404s',
+    });
+    assert.equal(fallbackOut, 'Fast chat reply via Groq');
+    assert.deepEqual(trace, ['gemini:gemini-2.5-flash', 'groq:openai/gpt-oss-20b']);
+  } finally {
+    setGeminiExecutorForTest(null);
+    setGroqExecutorForTest(null);
+    await removeGeminiKey(g1.id);
+    await removeGeminiKey(g2.id);
+    await removeGeminiKey(q1.id);
+  }
+});

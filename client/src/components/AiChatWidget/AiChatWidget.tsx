@@ -10,11 +10,19 @@ import {
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../../api/client';
-import type { ChatMessage } from '../../types/course';
+import type {
+  AiProvider,
+  ChatMessage,
+  GroqModelOption,
+  HealthStatus,
+  TaskModelSetting,
+} from '../../types/course';
 import { CopilotHoverAnchor } from './CopilotHoverAnchor';
 
 interface AiChatWidgetProps {
   activeCourseId: string | null;
+  health?: HealthStatus | null;
+  onSettingsChanged?: () => void;
 }
 
 function canUseHover(): boolean {
@@ -24,13 +32,67 @@ function canUseHover(): boolean {
   );
 }
 
-export function AiChatWidget({ activeCourseId }: AiChatWidgetProps) {
+export function AiChatWidget({
+  activeCourseId,
+  health,
+  onSettingsChanged,
+}: AiChatWidgetProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [isSavingModel, setIsSavingModel] = useState(false);
+  const [chatModelOverride, setChatModelOverride] =
+    useState<TaskModelSetting | null>(null);
+
+  const activeChatSetting: TaskModelSetting = chatModelOverride ||
+    health?.chatSetting || {
+      provider: 'gemini',
+      model: health?.geminiModel || 'gemini-2.5-flash',
+    };
+
+  const geminiModels: GroqModelOption[] = health?.supportedGeminiModels || [
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fast)' },
+    { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Ultra Fast)' },
+    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+  ];
+  const groqModels: GroqModelOption[] = health?.supportedGroqModels || [
+    { id: 'openai/gpt-oss-20b', label: 'OpenAI GPT-OSS 20B (Fastest)' },
+    { id: 'openai/gpt-oss-120b', label: 'OpenAI GPT-OSS 120B' },
+    { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant' },
+    { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile' },
+  ];
+
+  useEffect(() => {
+    if (health?.chatSetting) {
+      setChatModelOverride(null);
+    }
+  }, [health?.chatSetting?.provider, health?.chatSetting?.model]);
+
+  async function handleQuickChatModelChange(encoded: string) {
+    const sep = encoded.indexOf('::');
+    if (sep === -1) return;
+    const provider: AiProvider =
+      encoded.slice(0, sep) === 'groq' ? 'groq' : 'gemini';
+    const model = encoded.slice(sep + 2).trim();
+    if (!model) return;
+    setChatModelOverride({ provider, model });
+    setIsSavingModel(true);
+    try {
+      const updated = await api.updateAiSettings({
+        chatProvider: provider,
+        chatModel: model,
+      });
+      setChatModelOverride(updated.chatSetting);
+      onSettingsChanged?.();
+    } catch {
+      setChatModelOverride(null);
+    } finally {
+      setIsSavingModel(false);
+    }
+  }
 
   const sendLockRef = useRef(false);
   const messagesRef = useRef<ChatMessage[]>([]);
@@ -113,14 +175,19 @@ export function AiChatWidget({ activeCourseId }: AiChatWidgetProps) {
       setMessages((prev) => [...prev, userMsg]);
 
       try {
-        const { reply } = await api.sendAiChat({
+        const res = await api.sendAiChat({
           message: text,
           history: historySnapshot,
           courseId: activeCourseId,
         });
         setMessages((prev) => [
           ...prev,
-          { id: `a_${Date.now()}`, role: 'assistant', content: reply },
+          {
+            id: `a_${Date.now()}`,
+            role: 'assistant',
+            content: res.reply,
+            model: res.model,
+          },
         ]);
       } catch (err) {
         setMessages((prev) => [
@@ -206,15 +273,46 @@ export function AiChatWidget({ activeCourseId }: AiChatWidgetProps) {
             onMouseDown={() => setIsPinned(true)}
           >
             <div className="ai-chat-header">
-              <div className="ai-chat-title-wrap">
+              <div className="ai-chat-title-wrap" style={{ minWidth: 0, flex: 1 }}>
                 <span
                   className="ai-dot-btn ai-dot-btn--sm"
                   aria-hidden="true"
-                  style={{ cursor: 'default', boxShadow: 'none' }}
+                  style={{ cursor: 'default', boxShadow: 'none', flexShrink: 0 }}
                 >
                   <span className="ai-dot-core" />
                 </span>
                 <h2 className="ai-chat-title">AI Chat</h2>
+                <select
+                  aria-label="Chat AI model"
+                  className="ai-chat-model-select mono"
+                  value={`${activeChatSetting.provider}::${activeChatSetting.model}`}
+                  disabled={isSending || isSavingModel}
+                  onChange={(e) => void handleQuickChatModelChange(e.target.value)}
+                  title={`Chat AI model: ${activeChatSetting.model}`}
+                >
+                  <optgroup label="Gemini">
+                    {geminiModels.map((m) => (
+                      <option key={`qw_g_${m.id}`} value={`gemini::${m.id}`}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Groq (Fast)">
+                    {groqModels.map((m) => (
+                      <option key={`qw_q_${m.id}`} value={`groq::${m.id}`}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {!geminiModels.some((m) => m.id === activeChatSetting.model) &&
+                    !groqModels.some((m) => m.id === activeChatSetting.model) && (
+                      <option
+                        value={`${activeChatSetting.provider}::${activeChatSetting.model}`}
+                      >
+                        {activeChatSetting.model}
+                      </option>
+                    )}
+                </select>
               </div>
 
               <div className="ai-chat-actions">
@@ -267,9 +365,14 @@ export function AiChatWidget({ activeCourseId }: AiChatWidgetProps) {
                 messages.map((msg) => (
                   <div key={msg.id} className={`ai-msg ai-msg--${msg.role}`}>
                     {msg.role === 'assistant' ? (
-                      <Markdown remarkPlugins={[remarkGfm]}>
-                        {msg.content}
-                      </Markdown>
+                      <>
+                        <Markdown remarkPlugins={[remarkGfm]}>
+                          {msg.content}
+                        </Markdown>
+                        {msg.model && (
+                          <div className="ai-msg-model mono">{msg.model}</div>
+                        )}
+                      </>
                     ) : (
                       msg.content
                     )}

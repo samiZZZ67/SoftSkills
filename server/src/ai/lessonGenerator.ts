@@ -161,6 +161,8 @@ export async function detectTopicsFromCourseMaterial(
   const prompt = `Course Name: ${course.name}\nSelected Pages: ${course.start_page}-${course.end_page}\n\nAuthoritative Course Outline:\n${excerpt}`;
 
   const raw = await generateWithGemini({
+    task: 'generation',
+    disableThinking: true,
     systemInstruction,
     prompt,
     responseMimeType: 'application/json',
@@ -261,6 +263,7 @@ export async function buildCourseLessonPlan(
   ].join('\n');
 
   const raw = await generateWithGemini({
+    task: 'generation',
     systemInstruction,
     prompt,
     responseMimeType: 'application/json',
@@ -462,6 +465,7 @@ export async function generateSingleLessonMarkdown(
     .join('\n');
 
   const rawMarkdown = await generateWithGemini({
+    task: 'generation',
     systemInstruction,
     prompt,
     responseMimeType: 'text/plain',
@@ -594,7 +598,7 @@ export async function generateAndStartCourse(
     let completedCount = totalCount - pending.length;
 
     const queue = [...pending];
-    const workerCount = Math.min(2, Math.max(1, queue.length));
+    const workerCount = Math.min(4, Math.max(1, queue.length));
     const storage = getStorage();
 
     async function runWorker(): Promise<void> {

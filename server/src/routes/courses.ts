@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { Router } from 'express';
 import multer from 'multer';
 import {
@@ -37,7 +38,10 @@ import {
   localDateTimeToUtcIso,
   normalizeDailySendTime,
 } from '../scheduler/scheduleMath.js';
-import { getStorage } from '../storage/cloudinaryStorage.js';
+import {
+  getStorage,
+  type CloudinaryResourceType,
+} from '../storage/cloudinaryStorage.js';
 import { assertValidTopicThreadId } from '../telegram/telegramClient.js';
 import { parseTelegramIdentifier } from '../telegram/telegramIdentifier.js';
 
@@ -210,6 +214,46 @@ coursesRouter.post('/upload', upload.single('file'), async (req, res) => {
     res.status(500).json({ error: `Failed to process uploaded file: ${message}` });
   } finally {
     fs.rmSync(uploadedFile.path, { force: true });
+  }
+});
+
+coursesRouter.get('/:id/pdf', async (req, res) => {
+  try {
+    const course = await getCourseById(req.params.id);
+    if (!course) {
+      res.status(404).json({ error: 'Course not found.' });
+      return;
+    }
+    if (course.source_type !== 'pdf') {
+      res.status(400).json({ error: 'PDF preview is only available for PDF courses.' });
+      return;
+    }
+
+    const stream = await getStorage().fetchRawStream({
+      publicId: course.source_public_id,
+      resourceType:
+        (course.source_resource_type as CloudinaryResourceType) || 'raw',
+    });
+
+    const safeAsciiName = course.original_filename.replace(/["\\\r\n]/g, '_');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${safeAsciiName}"; filename*=UTF-8''${encodeURIComponent(
+        course.original_filename
+      )}`
+    );
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    await pipeline(stream, res);
+  } catch (err) {
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(502).json({ error: `Failed to load original PDF: ${message}` });
   }
 });
 

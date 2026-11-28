@@ -29,6 +29,9 @@ export interface LessonRecord {
   learning_objectives: string;
   prerequisite_summary: string;
   has_content: boolean;
+  read_progress: number;
+  reading_seconds: number;
+  last_read_at: string | null;
   status: LessonStatus;
   delivery_mode: DeliveryMode | null;
   retry_count: number;
@@ -101,6 +104,9 @@ function hydrateLesson(row: Record<string, unknown>): LessonView {
     learning_objectives: String(row.learning_objectives || ''),
     prerequisite_summary: String(row.prerequisite_summary || ''),
     has_content: Boolean(row.has_content),
+    read_progress: Math.min(100, Math.max(0, Number(row.read_progress || 0))),
+    reading_seconds: Math.max(0, Number(row.reading_seconds || 0)),
+    last_read_at: toIso(row.last_read_at),
     status: row.status as LessonStatus,
     delivery_mode: (row.delivery_mode as DeliveryMode | null) ?? null,
     retry_count: Number(row.retry_count || 0),
@@ -506,4 +512,45 @@ export async function findNextPendingStudyDay(
   );
   const raw = res.rows[0]?.next_day;
   return raw !== null && raw !== undefined ? Number(raw) : null;
+}
+
+export async function recordLessonReadingActivity(
+  lessonId: string,
+  input: {
+    read_progress?: number;
+    delta_seconds?: number;
+    allow_decrease?: boolean;
+  },
+  db: DbExecutor = getDb()
+): Promise<LessonView | null> {
+  const normalizedProgress =
+    input.read_progress !== undefined && Number.isFinite(input.read_progress)
+      ? Math.min(100, Math.max(0, Math.round(input.read_progress)))
+      : null;
+  const normalizedDeltaSeconds =
+    input.delta_seconds !== undefined && Number.isFinite(input.delta_seconds)
+      ? Math.min(3600, Math.max(0, Math.round(input.delta_seconds)))
+      : 0;
+  const allowDecrease = Boolean(input.allow_decrease);
+  const now = new Date().toISOString();
+
+  const res = await db.query(
+    `UPDATE lessons SET
+      read_progress = CASE
+        WHEN $1::integer IS NULL THEN COALESCE(read_progress, 0)
+        WHEN $2::boolean THEN $1::integer
+        ELSE GREATEST(COALESCE(read_progress, 0), $1::integer)
+      END,
+      reading_seconds = COALESCE(reading_seconds, 0) + $3::integer,
+      last_read_at = CASE
+        WHEN $3::integer > 0 OR ($1::integer IS NOT NULL AND $1::integer > 0) THEN $4::timestamptz
+        ELSE last_read_at
+      END,
+      updated_at = $4::timestamptz
+     WHERE id = $5`,
+    [normalizedProgress, allowDecrease, normalizedDeltaSeconds, now, lessonId]
+  );
+
+  if ((res.rowCount || 0) === 0) return null;
+  return getLessonById(lessonId, db);
 }

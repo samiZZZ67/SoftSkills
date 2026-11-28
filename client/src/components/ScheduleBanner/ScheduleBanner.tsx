@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { PendingCourseAction } from '../../hooks/useCourseWorkspace';
 import type { Course } from '../../types/course';
+import { formatHoursMinutes } from '../../utils/readingTime';
 import {
   extractLocalDateInput,
   extractLocalTimeInput,
@@ -187,6 +188,14 @@ export function ScheduleBanner({
               <span>·</span>
               <span className="mono" title="Daily delivery time and timezone">
                 {course.daily_send_time} {course.timezone}
+              </span>
+              <span>·</span>
+              <span className="mono" title="Course reading progress">
+                {Math.min(100, Math.max(0, Math.round(course.reading_progress || 0)))}% read
+              </span>
+              <span>·</span>
+              <span className="mono" title="Total accumulated reading time">
+                {formatHoursMinutes(course.total_reading_seconds || 0)}
               </span>
             </div>
           </div>

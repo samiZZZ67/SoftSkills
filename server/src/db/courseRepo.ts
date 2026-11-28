@@ -45,6 +45,10 @@ export interface CourseRecord {
   next_due_day: number | null;
   next_delivery_at: string | null;
   last_error: string | null;
+  reading_progress: number;
+  total_reading_seconds: number;
+  lessons_count: number;
+  lessons_read_count: number;
   created_at: string;
   updated_at: string;
 }
@@ -117,9 +121,91 @@ function hydrateCourse(row: Record<string, unknown>): CourseRecord {
         : null,
     next_delivery_at: toIso(row.next_delivery_at),
     last_error: row.last_error ? String(row.last_error) : null,
+    reading_progress: Number(row.reading_progress || 0),
+    total_reading_seconds: Number(row.total_reading_seconds || 0),
+    lessons_count: Number(row.lessons_count || 0),
+    lessons_read_count: Number(row.lessons_read_count || 0),
     created_at: toIso(row.created_at) || new Date().toISOString(),
     updated_at: toIso(row.updated_at) || new Date().toISOString(),
   };
+}
+
+interface CourseReadingAggregateRow {
+  course_id: string;
+  lessons_count: number | string;
+  lessons_read_count: number | string;
+  sum_read_progress: number | string;
+  total_reading_seconds: number | string;
+}
+
+function buildCourseReadingStats(row?: CourseReadingAggregateRow): {
+  reading_progress: number;
+  total_reading_seconds: number;
+  lessons_count: number;
+  lessons_read_count: number;
+} {
+  if (!row) {
+    return {
+      reading_progress: 0,
+      total_reading_seconds: 0,
+      lessons_count: 0,
+      lessons_read_count: 0,
+    };
+  }
+  const lessonsCount = Math.max(0, Number(row.lessons_count || 0));
+  const lessonsReadCount = Math.max(0, Number(row.lessons_read_count || 0));
+  const sumReadProgress = Math.max(0, Number(row.sum_read_progress || 0));
+  const totalReadingSeconds = Math.max(
+    0,
+    Number(row.total_reading_seconds || 0)
+  );
+  const readingProgress =
+    lessonsCount > 0
+      ? Math.min(100, Math.max(0, Math.round(sumReadProgress / lessonsCount)))
+      : 0;
+  return {
+    reading_progress: readingProgress,
+    total_reading_seconds: totalReadingSeconds,
+    lessons_count: lessonsCount,
+    lessons_read_count: lessonsReadCount,
+  };
+}
+
+async function listAllCourseReadingStats(
+  db: DbExecutor = getDb()
+): Promise<Map<string, ReturnType<typeof buildCourseReadingStats>>> {
+  const res = await db.query<CourseReadingAggregateRow>(
+    `SELECT course_id,
+            COUNT(*)::int AS lessons_count,
+            COUNT(*) FILTER (WHERE read_progress >= 100)::int AS lessons_read_count,
+            COALESCE(SUM(read_progress), 0)::int AS sum_read_progress,
+            COALESCE(SUM(reading_seconds), 0)::int AS total_reading_seconds
+     FROM lessons
+     GROUP BY course_id`
+  );
+  const map = new Map<string, ReturnType<typeof buildCourseReadingStats>>();
+  for (const row of res.rows) {
+    map.set(String(row.course_id), buildCourseReadingStats(row));
+  }
+  return map;
+}
+
+async function getCourseReadingStats(
+  courseId: string,
+  db: DbExecutor = getDb()
+): Promise<ReturnType<typeof buildCourseReadingStats>> {
+  const res = await db.query<CourseReadingAggregateRow>(
+    `SELECT course_id,
+            COUNT(*)::int AS lessons_count,
+            COUNT(*) FILTER (WHERE read_progress >= 100)::int AS lessons_read_count,
+            COALESCE(SUM(read_progress), 0)::int AS sum_read_progress,
+            COALESCE(SUM(reading_seconds), 0)::int AS total_reading_seconds
+     FROM lessons
+     WHERE course_id = $1
+     GROUP BY course_id`,
+    [courseId]
+  );
+  return buildCourseReadingStats(res.rows[0]);
 }
 
 export function slugifyTopic(name: string): string {
@@ -219,14 +305,19 @@ export async function listCourseTopics(
 export async function listCourses(
   db: DbExecutor = getDb()
 ): Promise<CourseWithTopics[]> {
-  const res = await db.query<Record<string, unknown>>(
-    'SELECT * FROM courses ORDER BY created_at DESC'
-  );
+  const [res, statsMap] = await Promise.all([
+    db.query<Record<string, unknown>>(
+      'SELECT * FROM courses ORDER BY created_at DESC'
+    ),
+    listAllCourseReadingStats(db),
+  ]);
   return Promise.all(
     res.rows.map(async (row) => {
       const hydrated = hydrateCourse(row);
+      const stats = statsMap.get(hydrated.id) || buildCourseReadingStats();
       return {
         ...hydrated,
+        ...stats,
         topics: await listCourseTopics(hydrated.id, db),
       };
     })
@@ -243,9 +334,14 @@ export async function getCourseById(
   );
   if (res.rows.length === 0) return null;
   const hydrated = hydrateCourse(res.rows[0]);
+  const [topics, stats] = await Promise.all([
+    listCourseTopics(courseId, db),
+    getCourseReadingStats(courseId, db),
+  ]);
   return {
     ...hydrated,
-    topics: await listCourseTopics(courseId, db),
+    ...stats,
+    topics,
   };
 }
 

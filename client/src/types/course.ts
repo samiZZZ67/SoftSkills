@@ -60,6 +60,10 @@ export interface Course {
   next_due_day: number | null;
   next_delivery_at: string | null;
   last_error: string | null;
+  reading_progress: number;
+  total_reading_seconds: number;
+  lessons_count: number;
+  lessons_read_count: number;
   created_at: string;
   updated_at: string;
   topics: CourseTopic[];
@@ -81,6 +85,9 @@ export interface Lesson {
   outline_sections: string[];
   learning_objectives: string;
   markdown_content?: string;
+  read_progress: number;
+  reading_seconds: number;
+  last_read_at: string | null;
   status: LessonStatus;
   delivery_mode: DeliveryMode | null;
   retry_count: number;
@@ -110,12 +117,21 @@ export interface DeliveryLog {
   attempted_at: string;
 }
 
+export interface TaskModelSetting {
+  provider: AiProvider;
+  model: string;
+}
+
 export interface HealthStatus {
   ok: boolean;
   geminiConfigured: boolean;
   geminiModel: string;
   groqConfigured?: boolean;
   groqModel?: string;
+  chatSetting?: TaskModelSetting;
+  generationSetting?: TaskModelSetting;
+  supportedGeminiModels?: GroqModelOption[];
+  supportedGroqModels?: GroqModelOption[];
   telegramConfigured: boolean;
   defaultTimezone: string;
 }
@@ -170,4 +186,5 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'error';
   content: string;
+  model?: string;
 }

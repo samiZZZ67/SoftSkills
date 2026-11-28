@@ -144,6 +144,9 @@ export const SCHEMA_SQL = `
     learning_objectives TEXT NOT NULL DEFAULT '',
     prerequisite_summary TEXT NOT NULL DEFAULT '',
     has_content BOOLEAN NOT NULL DEFAULT FALSE,
+    read_progress INTEGER NOT NULL DEFAULT 0 CHECK (read_progress >= 0 AND read_progress <= 100),
+    reading_seconds INTEGER NOT NULL DEFAULT 0 CHECK (reading_seconds >= 0),
+    last_read_at TIMESTAMPTZ,
     status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'generating', 'ready', 'sending', 'delivered', 'failed')),
     delivery_mode TEXT CHECK (delivery_mode IN ('scheduled', 'manual_override', 'manual_resend', 'retry')),
     retry_count INTEGER NOT NULL DEFAULT 0,
@@ -198,6 +201,15 @@ export const SCHEMA_SQL = `
   -- Non-destructive incremental upgrades preserving all existing Neon records
   ALTER TABLE gemini_api_keys
     ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'gemini';
+
+  ALTER TABLE lessons
+    ADD COLUMN IF NOT EXISTS read_progress INTEGER NOT NULL DEFAULT 0;
+
+  ALTER TABLE lessons
+    ADD COLUMN IF NOT EXISTS reading_seconds INTEGER NOT NULL DEFAULT 0;
+
+  ALTER TABLE lessons
+    ADD COLUMN IF NOT EXISTS last_read_at TIMESTAMPTZ;
 
   DO $$
   DECLARE

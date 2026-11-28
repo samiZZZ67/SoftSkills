@@ -11,6 +11,7 @@ import type {
   HealthStatus,
   Lesson,
   ProviderSummary,
+  TaskModelSetting,
   TelegramGroupVerification,
 } from '../types/course';
 
@@ -190,6 +191,64 @@ export const api = {
     return requestJson(`/api/courses/${encodeURIComponent(courseId)}`);
   },
 
+  getCoursePdfUrl(courseId: string): string {
+    return apiUrl(`/api/courses/${encodeURIComponent(courseId)}/pdf`);
+  },
+
+  async fetchCoursePdfBlob(
+    courseId: string,
+    signal?: AbortSignal
+  ): Promise<Blob> {
+    const endpointPath = `/api/courses/${encodeURIComponent(courseId)}/pdf`;
+    let response: Response | null = null;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        response = await fetch(apiUrl(endpointPath), { signal });
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        if (attempt < 3) {
+          await waitMs(attempt * 2000);
+          continue;
+        }
+        throw buildNetworkError(endpointPath);
+      }
+
+      if (
+        attempt < 3 &&
+        (response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504)
+      ) {
+        await waitMs(attempt * 2000);
+        continue;
+      }
+      break;
+    }
+
+    if (!response) {
+      throw buildNetworkError(endpointPath);
+    }
+
+    if (!response.ok) {
+      const rawText = await response.text().catch(() => '');
+      let payloadError: string | undefined;
+      if (rawText) {
+        try {
+          payloadError = (JSON.parse(rawText) as { error?: string })?.error;
+        } catch {
+          payloadError = undefined;
+        }
+      }
+      throw new ApiError(
+        payloadError || `Failed to load PDF (HTTP ${response.status})`,
+        response.status
+      );
+    }
+
+    const buffer = await response.arrayBuffer();
+    return new Blob([buffer], { type: 'application/pdf' });
+  },
+
   updateCourseConfig(
     courseId: string,
     payload: {
@@ -299,6 +358,23 @@ export const api = {
     return apiUrl(`/api/lessons/${encodeURIComponent(lessonId)}/markdown`);
   },
 
+  recordLessonReading(
+    lessonId: string,
+    payload: {
+      read_progress?: number;
+      delta_seconds?: number;
+      allow_decrease?: boolean;
+    },
+    options?: { keepalive?: boolean }
+  ): Promise<{ lesson: Lesson; course: Course | null }> {
+    return requestJson(`/api/lessons/${encodeURIComponent(lessonId)}/reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      keepalive: options?.keepalive,
+    });
+  },
+
   sendLessonNow(lessonId: string): Promise<{
     ok: boolean;
     lesson: Lesson;
@@ -349,6 +425,9 @@ export const api = {
     keys: GeminiApiKeyInfo[];
     model: string;
     groqModel: string;
+    chatSetting: TaskModelSetting;
+    generationSetting: TaskModelSetting;
+    supportedGeminiModels: GroqModelOption[];
     supportedGroqModels: GroqModelOption[];
     providers: {
       gemini: ProviderSummary;
@@ -358,18 +437,34 @@ export const api = {
     return requestJson('/api/ai-keys');
   },
 
-  updateAiSettings(groqModel: string): Promise<{
+  updateAiSettings(
+    settings:
+      | string
+      | {
+          groqModel?: string;
+          geminiModel?: string;
+          chatProvider?: AiProvider;
+          chatModel?: string;
+          generationProvider?: AiProvider;
+          generationModel?: string;
+        }
+  ): Promise<{
+    model: string;
     groqModel: string;
+    chatSetting: TaskModelSetting;
+    generationSetting: TaskModelSetting;
+    supportedGeminiModels: GroqModelOption[];
     supportedGroqModels: GroqModelOption[];
     providers: {
       gemini: ProviderSummary;
       groq: ProviderSummary;
     };
   }> {
+    const body = typeof settings === 'string' ? { groqModel: settings } : settings;
     return requestJson('/api/ai-keys/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ groqModel }),
+      body: JSON.stringify(body),
     });
   },
 
@@ -403,7 +498,7 @@ export const api = {
     message: string;
     history: Array<Pick<ChatMessage, 'role' | 'content'>>;
     courseId?: string | null;
-  }): Promise<{ reply: string }> {
+  }): Promise<{ reply: string; provider?: AiProvider; model?: string }> {
     return requestJson('/api/ai/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

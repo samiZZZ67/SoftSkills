@@ -4,12 +4,15 @@ import {
   validateAiApiKey,
   type AiProvider,
 } from '../ai/geminiClient.js';
-import { env, SUPPORTED_GROQ_MODELS } from '../config/env.js';
+import {
+  getSupportedGeminiModels,
+  getSupportedGroqModels,
+} from '../config/env.js';
 import {
   addAiKey,
   decryptApiKey,
+  getAiModelSettings,
   getGeminiKeyById,
-  getSelectedGroqModel,
   hasGeminiKey,
   listGeminiKeys,
   markGeminiKeyInvalid,
@@ -17,13 +20,14 @@ import {
   markGeminiKeySuccess,
   removeGeminiKey,
   sanitizeErrorMessage,
-  setSelectedGroqModel,
+  setAiModelSettings,
+  type AiModelSettings,
   type GeminiKeyView,
 } from '../db/geminiKeyRepo.js';
 
 export const geminiKeysRouter = Router();
 
-function summarizeProviders(keys: GeminiKeyView[], groqModel: string) {
+function summarizeProviders(keys: GeminiKeyView[], settings: AiModelSettings) {
   const countFor = (provider: AiProvider, model: string) => {
     const items = keys.filter((k) => k.provider === provider);
     return {
@@ -35,8 +39,8 @@ function summarizeProviders(keys: GeminiKeyView[], groqModel: string) {
     };
   };
   return {
-    gemini: countFor('gemini', env.geminiModel),
-    groq: countFor('groq', groqModel),
+    gemini: countFor('gemini', settings.geminiModel),
+    groq: countFor('groq', settings.groqModel),
   };
 }
 
@@ -44,18 +48,27 @@ function normalizeProvider(raw: unknown): AiProvider {
   return raw === 'groq' ? 'groq' : 'gemini';
 }
 
+function formatSettingsPayload(keys: GeminiKeyView[], settings: AiModelSettings) {
+  return {
+    model: settings.geminiModel,
+    groqModel: settings.groqModel,
+    chatSetting: settings.chat,
+    generationSetting: settings.generation,
+    supportedGeminiModels: getSupportedGeminiModels(),
+    supportedGroqModels: getSupportedGroqModels(),
+    providers: summarizeProviders(keys, settings),
+  };
+}
+
 geminiKeysRouter.get('/', async (_req, res, next) => {
   try {
-    const [keys, groqModel] = await Promise.all([
+    const [keys, settings] = await Promise.all([
       listGeminiKeys(),
-      getSelectedGroqModel(),
+      getAiModelSettings(),
     ]);
     res.json({
       keys,
-      model: env.geminiModel,
-      groqModel,
-      supportedGroqModels: SUPPORTED_GROQ_MODELS,
-      providers: summarizeProviders(keys, groqModel),
+      ...formatSettingsPayload(keys, settings),
     });
   } catch (err) {
     next(err);
@@ -63,16 +76,44 @@ geminiKeysRouter.get('/', async (_req, res, next) => {
 });
 
 geminiKeysRouter.patch('/settings', async (req, res) => {
-  const rawModel =
-    typeof req.body?.groqModel === 'string' ? req.body.groqModel : '';
+  const body = (req.body || {}) as Record<string, unknown>;
   try {
-    const groqModel = await setSelectedGroqModel(rawModel);
-    const keys = await listGeminiKeys();
-    res.json({
-      groqModel,
-      supportedGroqModels: SUPPORTED_GROQ_MODELS,
-      providers: summarizeProviders(keys, groqModel),
-    });
+    const patch: Parameters<typeof setAiModelSettings>[0] = {};
+    if (typeof body.groqModel === 'string' && body.groqModel.trim()) {
+      patch.groqModel = body.groqModel;
+    }
+    if (typeof body.geminiModel === 'string' && body.geminiModel.trim()) {
+      patch.geminiModel = body.geminiModel;
+    }
+    if (body.chatProvider === 'gemini' || body.chatProvider === 'groq') {
+      patch.chatProvider = body.chatProvider;
+    }
+    if (typeof body.chatModel === 'string' && body.chatModel.trim()) {
+      patch.chatModel = body.chatModel;
+    }
+    if (
+      body.generationProvider === 'gemini' ||
+      body.generationProvider === 'groq'
+    ) {
+      patch.generationProvider = body.generationProvider;
+    }
+    if (
+      typeof body.generationModel === 'string' &&
+      body.generationModel.trim()
+    ) {
+      patch.generationModel = body.generationModel;
+    }
+
+    if (Object.keys(patch).length === 0) {
+      res.status(400).json({ error: 'Specify at least one AI model setting to update.' });
+      return;
+    }
+
+    const [settings, keys] = await Promise.all([
+      setAiModelSettings(patch),
+      listGeminiKeys(),
+    ]);
+    res.json(formatSettingsPayload(keys, settings));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     res.status(400).json({ error: message });
@@ -104,7 +145,16 @@ geminiKeysRouter.post('/', async (req, res) => {
   }
 
   try {
-    const validation = await validateAiApiKey(provider, apiKey);
+    const settings = await getAiModelSettings();
+    const activeModel =
+      provider === 'groq'
+        ? settings.chat.provider === 'groq'
+          ? settings.chat.model
+          : settings.groqModel
+        : settings.chat.provider === 'gemini'
+          ? settings.chat.model
+          : settings.geminiModel;
+    const validation = await validateAiApiKey(provider, apiKey, activeModel);
     const created = await addAiKey({
       provider,
       apiKey,
@@ -135,7 +185,16 @@ geminiKeysRouter.post('/:id/test', async (req, res) => {
   let rawKey = '';
   try {
     rawKey = decryptApiKey(record.api_key_encrypted);
-    const result = await validateAiApiKey(record.provider, rawKey);
+    const settings = await getAiModelSettings();
+    const activeModel =
+      record.provider === 'groq'
+        ? settings.chat.provider === 'groq'
+          ? settings.chat.model
+          : settings.groqModel
+        : settings.chat.provider === 'gemini'
+          ? settings.chat.model
+          : settings.geminiModel;
+    const result = await validateAiApiKey(record.provider, rawKey, activeModel);
     if (result.status === 'active') {
       await markGeminiKeySuccess(record.id);
     } else {

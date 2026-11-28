@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Clock,
+  FileText,
   FileUp,
   History,
   ListChecks,
@@ -16,13 +18,18 @@ import { DeliveryHistory } from './components/DeliveryHistory/DeliveryHistory';
 import { GeminiKeysModal } from './components/GeminiKeysModal/GeminiKeysModal';
 import { LessonPreviewModal } from './components/LessonPreviewModal/LessonPreviewModal';
 import { LessonWorkspace } from './components/LessonWorkspace/LessonWorkspace';
+import { PdfPreviewPanel } from './components/PdfPreviewPanel/PdfPreviewPanel';
+import { ReadingTimePanel } from './components/ReadingTimePanel/ReadingTimePanel';
 import { ScheduleBanner } from './components/ScheduleBanner/ScheduleBanner';
 import { TopBar } from './components/TopBar/TopBar';
 import { useCourseWorkspace } from './hooks/useCourseWorkspace';
 import type { HealthStatus, Lesson } from './types/course';
+import {
+  computeCourseReadingStats,
+  formatHoursMinutes,
+} from './utils/readingTime';
 
-type WorkspaceTab = 'setup' | 'lessons' | 'history';
-const TAB_ORDER: WorkspaceTab[] = ['setup', 'lessons', 'history'];
+type WorkspaceTab = 'pdf' | 'setup' | 'lessons' | 'hours' | 'history';
 
 export function App() {
   const ws = useCourseWorkspace();
@@ -32,10 +39,27 @@ export function App() {
   const [isKeysOpen, setIsKeysOpen] = useState(false);
   const [previewLesson, setPreviewLesson] = useState<Lesson | null>(null);
   const tabRefs = useRef<Record<WorkspaceTab, HTMLButtonElement | null>>({
+    pdf: null,
     setup: null,
     lessons: null,
+    hours: null,
     history: null,
   });
+
+  const hasPdfPreview = ws.selectedCourse?.source_type === 'pdf';
+  const visibleTabs: WorkspaceTab[] = hasPdfPreview
+    ? ['pdf', 'setup', 'lessons', 'hours', 'history']
+    : ['setup', 'lessons', 'hours', 'history'];
+
+  useEffect(() => {
+    if (!hasPdfPreview && activeTab === 'pdf') {
+      setActiveTab('setup');
+    }
+  }, [hasPdfPreview, activeTab]);
+
+  useEffect(() => {
+    setPreviewLesson(null);
+  }, [ws.selectedCourseId]);
 
   const refreshHealth = useCallback(() => {
     void api
@@ -55,28 +79,38 @@ export function App() {
     }
   }
 
-  function handleTabKeyDown(e: React.KeyboardEvent, idx: number) {
+  function handleTabKeyDown(e: React.KeyboardEvent, currentTab: WorkspaceTab) {
+    const idx = visibleTabs.indexOf(currentTab);
+    if (idx === -1) return;
+
     if (e.key === 'ArrowRight') {
       e.preventDefault();
-      activateTab(TAB_ORDER[(idx + 1) % TAB_ORDER.length], true);
+      activateTab(visibleTabs[(idx + 1) % visibleTabs.length], true);
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
       activateTab(
-        TAB_ORDER[(idx - 1 + TAB_ORDER.length) % TAB_ORDER.length],
+        visibleTabs[(idx - 1 + visibleTabs.length) % visibleTabs.length],
         true
       );
     } else if (e.key === 'Home') {
       e.preventDefault();
-      activateTab(TAB_ORDER[0], true);
+      activateTab(visibleTabs[0], true);
     } else if (e.key === 'End') {
       e.preventDefault();
-      activateTab(TAB_ORDER[TAB_ORDER.length - 1], true);
+      activateTab(visibleTabs[visibleTabs.length - 1], true);
     }
   }
 
   const deliveredCount = ws.lessons.filter(
     (l) => l.status === 'delivered'
   ).length;
+  const readingSummary = computeCourseReadingStats(
+    ws.lessons,
+    ws.selectedCourse
+  );
+  const activePreviewLesson = previewLesson
+    ? ws.lessons.find((l) => l.id === previewLesson.id) ?? previewLesson
+    : null;
 
   return (
     <div className="app-shell">
@@ -162,61 +196,125 @@ export function App() {
                 onDeleteCourse={ws.deleteSelectedCourse}
               />
 
-              <div className="tabs-bar" role="tablist" aria-label="Course workspace">
-                <button
-                  ref={(el) => {
-                    tabRefs.current.setup = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  id="tab-setup"
-                  tabIndex={activeTab === 'setup' ? 0 : -1}
-                  aria-selected={activeTab === 'setup'}
-                  aria-controls="panel-setup"
-                  className="tab-btn"
-                  onClick={() => activateTab('setup')}
-                  onKeyDown={(e) => handleTabKeyDown(e, 0)}
-                >
-                  <SlidersHorizontal size={15} aria-hidden="true" />
-                  <span>Configuration</span>
-                </button>
+              <div
+                className="workspace-tabs-shell"
+                role="tablist"
+                aria-label="Course workspace"
+              >
+                {hasPdfPreview && (
+                  <div className="pdf-preview-tab-row" role="presentation">
+                    <button
+                      ref={(el) => {
+                        tabRefs.current.pdf = el;
+                      }}
+                      type="button"
+                      role="tab"
+                      id="tab-pdf"
+                      tabIndex={activeTab === 'pdf' ? 0 : -1}
+                      aria-selected={activeTab === 'pdf'}
+                      aria-controls="panel-pdf"
+                      className="tab-btn tab-btn--pdf"
+                      onClick={() => activateTab('pdf')}
+                      onKeyDown={(e) => handleTabKeyDown(e, 'pdf')}
+                    >
+                      <FileText size={15} aria-hidden="true" />
+                      <span>PDF Preview</span>
+                      <span className="tab-meta-pill mono">
+                        {ws.selectedCourse.total_pages}p
+                      </span>
+                    </button>
+                    <span
+                      className="pdf-preview-tab-meta mono"
+                      title={ws.selectedCourse.original_filename}
+                    >
+                      {ws.selectedCourse.original_filename}
+                    </span>
+                  </div>
+                )}
 
-                <button
-                  ref={(el) => {
-                    tabRefs.current.lessons = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  id="tab-lessons"
-                  tabIndex={activeTab === 'lessons' ? 0 : -1}
-                  aria-selected={activeTab === 'lessons'}
-                  aria-controls="panel-lessons"
-                  className="tab-btn"
-                  onClick={() => activateTab('lessons')}
-                  onKeyDown={(e) => handleTabKeyDown(e, 1)}
-                >
-                  <ListChecks size={15} aria-hidden="true" />
-                  <span>Lessons ({ws.lessons.length})</span>
-                </button>
+                <div className="tabs-bar" role="presentation">
+                  <button
+                    ref={(el) => {
+                      tabRefs.current.setup = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    id="tab-setup"
+                    tabIndex={activeTab === 'setup' ? 0 : -1}
+                    aria-selected={activeTab === 'setup'}
+                    aria-controls="panel-setup"
+                    className="tab-btn"
+                    onClick={() => activateTab('setup')}
+                    onKeyDown={(e) => handleTabKeyDown(e, 'setup')}
+                  >
+                    <SlidersHorizontal size={15} aria-hidden="true" />
+                    <span>Configuration</span>
+                  </button>
 
-                <button
-                  ref={(el) => {
-                    tabRefs.current.history = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  id="tab-history"
-                  tabIndex={activeTab === 'history' ? 0 : -1}
-                  aria-selected={activeTab === 'history'}
-                  aria-controls="panel-history"
-                  className="tab-btn"
-                  onClick={() => activateTab('history')}
-                  onKeyDown={(e) => handleTabKeyDown(e, 2)}
-                >
-                  <History size={15} aria-hidden="true" />
-                  <span>Delivery History ({ws.deliveryLogs.length})</span>
-                </button>
+                  <button
+                    ref={(el) => {
+                      tabRefs.current.lessons = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    id="tab-lessons"
+                    tabIndex={activeTab === 'lessons' ? 0 : -1}
+                    aria-selected={activeTab === 'lessons'}
+                    aria-controls="panel-lessons"
+                    className="tab-btn"
+                    onClick={() => activateTab('lessons')}
+                    onKeyDown={(e) => handleTabKeyDown(e, 'lessons')}
+                  >
+                    <ListChecks size={15} aria-hidden="true" />
+                    <span>Lessons ({ws.lessons.length})</span>
+                  </button>
+
+                  <button
+                    ref={(el) => {
+                      tabRefs.current.hours = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    id="tab-hours"
+                    tabIndex={activeTab === 'hours' ? 0 : -1}
+                    aria-selected={activeTab === 'hours'}
+                    aria-controls="panel-hours"
+                    className="tab-btn"
+                    onClick={() => activateTab('hours')}
+                    onKeyDown={(e) => handleTabKeyDown(e, 'hours')}
+                  >
+                    <Clock size={15} aria-hidden="true" />
+                    <span>
+                      Reading Time (
+                      {formatHoursMinutes(readingSummary.totalReadingSeconds)})
+                    </span>
+                  </button>
+
+                  <button
+                    ref={(el) => {
+                      tabRefs.current.history = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    id="tab-history"
+                    tabIndex={activeTab === 'history' ? 0 : -1}
+                    aria-selected={activeTab === 'history'}
+                    aria-controls="panel-history"
+                    className="tab-btn"
+                    onClick={() => activateTab('history')}
+                    onKeyDown={(e) => handleTabKeyDown(e, 'history')}
+                  >
+                    <History size={15} aria-hidden="true" />
+                    <span>Delivery History ({ws.deliveryLogs.length})</span>
+                  </button>
+                </div>
               </div>
+
+              {activeTab === 'pdf' && hasPdfPreview && (
+                <div role="tabpanel" id="panel-pdf" aria-labelledby="tab-pdf">
+                  <PdfPreviewPanel course={ws.selectedCourse} />
+                </div>
+              )}
 
               {activeTab === 'setup' && (
                 <div role="tabpanel" id="panel-setup" aria-labelledby="tab-setup">
@@ -239,6 +337,16 @@ export function App() {
                     onRegenerate={ws.regenerateLesson}
                     onSendNow={ws.sendLessonNow}
                     onResend={ws.resendLesson}
+                  />
+                </div>
+              )}
+
+              {activeTab === 'hours' && (
+                <div role="tabpanel" id="panel-hours" aria-labelledby="tab-hours">
+                  <ReadingTimePanel
+                    course={ws.selectedCourse}
+                    lessons={ws.lessons}
+                    onPreviewLesson={setPreviewLesson}
                   />
                 </div>
               )}
@@ -270,11 +378,19 @@ export function App() {
       />
 
       <LessonPreviewModal
-        lesson={previewLesson}
+        lesson={activePreviewLesson}
+        lessons={ws.lessons}
+        onSelectLesson={setPreviewLesson}
+        onRecordReading={ws.recordLessonReading}
+        onFlushReading={ws.flushLessonReading}
         onClose={() => setPreviewLesson(null)}
       />
 
-      <AiChatWidget activeCourseId={ws.selectedCourseId} />
+      <AiChatWidget
+        activeCourseId={ws.selectedCourseId}
+        health={health}
+        onSettingsChanged={refreshHealth}
+      />
     </div>
   );
 }

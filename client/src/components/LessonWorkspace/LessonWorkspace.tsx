@@ -1,6 +1,10 @@
-import { Eye, Loader2, RefreshCw, Repeat, Send } from 'lucide-react';
+import { CheckCircle2, Eye, Loader2, RefreshCw, Repeat, Send } from 'lucide-react';
 import type { BusyLessonAction } from '../../hooks/useCourseWorkspace';
 import type { DeliveryLog, Lesson } from '../../types/course';
+import {
+  formatHoursMinutes,
+  formatSubMinuteHint,
+} from '../../utils/readingTime';
 import { LessonStatusBadge } from '../StatusBadge/StatusBadge';
 
 interface LessonWorkspaceProps {
@@ -59,6 +63,7 @@ export function LessonWorkspace({
               <th scope="col" style={{ width: '52px' }}>Day</th>
               <th scope="col">Lesson</th>
               <th scope="col" style={{ width: '130px' }}>Topic</th>
+              <th scope="col" style={{ width: '120px' }}>Reading</th>
               <th scope="col" style={{ width: '122px' }}>Status</th>
               <th scope="col" style={{ width: '156px', textAlign: 'right' }}>Actions</th>
             </tr>
@@ -147,6 +152,51 @@ export function LessonWorkspace({
                         #{lesson.message_thread_id}
                       </span>
                     ) : null}
+                  </td>
+
+                  <td>
+                    {(() => {
+                      const prog = Math.min(100, Math.max(0, lesson.read_progress || 0));
+                      const secs = Math.max(0, lesson.reading_seconds || 0);
+                      const subHint = formatSubMinuteHint(secs);
+                      return (
+                        <div className="lesson-reading-cell">
+                          <div className="lesson-reading-row">
+                            <span className="mono" style={{ fontSize: '0.74rem', fontWeight: 600 }}>
+                              {formatHoursMinutes(secs)}
+                            </span>
+                            {subHint ? (
+                              <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                                ({subHint})
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="lesson-reading-row">
+                            <div className="progress-track" style={{ flex: 1, height: '4px' }}>
+                              <div
+                                className={`progress-fill ${
+                                  prog >= 100 ? 'progress-fill--complete' : ''
+                                }`}
+                                style={{ width: `${prog}%` }}
+                              />
+                            </div>
+                            <span
+                              className="mono"
+                              style={{
+                                fontSize: '0.68rem',
+                                color: prog >= 100 ? 'var(--success-text)' : 'var(--text-muted)',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '2px',
+                              }}
+                            >
+                              {prog >= 100 && <CheckCircle2 size={10} aria-hidden="true" />}
+                              <span>{prog}%</span>
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </td>
 
                   <td

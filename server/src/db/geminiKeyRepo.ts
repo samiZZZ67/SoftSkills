@@ -2,11 +2,24 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { env, SUPPORTED_GROQ_MODELS } from '../config/env.js';
+import { env } from '../config/env.js';
 import { getDb, type DbExecutor } from './connection.js';
 
 export type AiProvider = 'gemini' | 'groq';
+export type AiTaskKind = 'chat' | 'generation';
 export type GeminiKeyStatus = 'active' | 'rate_limited' | 'invalid' | 'disabled';
+
+export interface TaskModelSetting {
+  provider: AiProvider;
+  model: string;
+}
+
+export interface AiModelSettings {
+  geminiModel: string;
+  groqModel: string;
+  chat: TaskModelSetting;
+  generation: TaskModelSetting;
+}
 
 export interface GeminiKeyRecord {
   id: string;
@@ -270,14 +283,28 @@ export async function syncProviderEnvKeysOnce(
   }
 }
 
+const syncedEnvSignaturesByDb = new WeakMap<object, string>();
+const modelSettingsCacheByDb = new WeakMap<
+  object,
+  { expiresAt: number; value: AiModelSettings }
+>();
+const SETTINGS_CACHE_TTL_MS = 15_000;
+
 export async function syncEnvKeysOnce(
   envKeys: string[] = env.geminiApiKeys,
   db: DbExecutor = getDb()
 ): Promise<void> {
+  const groqKeys = envKeys === env.geminiApiKeys ? env.groqApiKeys : [];
+  const signature = `${envKeys.join('|')}::${groqKeys.join('|')}`;
+  if (syncedEnvSignaturesByDb.get(db as object) === signature) {
+    return;
+  }
+
   await syncProviderEnvKeysOnce('gemini', envKeys, db);
   if (envKeys === env.geminiApiKeys) {
-    await syncProviderEnvKeysOnce('groq', env.groqApiKeys, db);
+    await syncProviderEnvKeysOnce('groq', groqKeys, db);
   }
+  syncedEnvSignaturesByDb.set(db as object, signature);
 }
 
 export async function listAiKeys(
@@ -460,16 +487,20 @@ export async function selectCandidateKeysByProvider(
     }
   }
 
-  const cdRes = await db.query<{ next_cd: unknown }>(
-    `SELECT MIN(cooldown_until) AS next_cd
-     FROM gemini_api_keys
-     WHERE provider = $1 AND status = 'rate_limited' AND cooldown_until IS NOT NULL`,
-    [provider]
-  );
+  let earliestCooldownIso: string | null = null;
+  if (candidates.length === 0) {
+    const cdRes = await db.query<{ next_cd: unknown }>(
+      `SELECT MIN(cooldown_until) AS next_cd
+       FROM gemini_api_keys
+       WHERE provider = $1 AND status = 'rate_limited' AND cooldown_until IS NOT NULL`,
+      [provider]
+    );
+    earliestCooldownIso = toIso(cdRes.rows[0]?.next_cd);
+  }
 
   return {
     candidates,
-    earliestCooldownIso: toIso(cdRes.rows[0]?.next_cd),
+    earliestCooldownIso,
   };
 }
 
@@ -542,39 +573,195 @@ export async function markGeminiKeyInvalid(
   );
 }
 
+const VALID_MODEL_ID_RE = /^[A-Za-z0-9._:/-]{2,120}$/;
+
+function assertValidModelId(modelId: string, label: string): string {
+  const cleaned = modelId.trim();
+  if (!cleaned || !VALID_MODEL_ID_RE.test(cleaned)) {
+    throw new Error(`Invalid ${label} model ID: "${modelId}".`);
+  }
+  return cleaned;
+}
+
+async function readAppMetaValue(
+  key: string,
+  db: DbExecutor = getDb()
+): Promise<string | null> {
+  const res = await db.query<{ value: string }>(
+    'SELECT value FROM app_meta WHERE key = $1',
+    [key]
+  );
+  const val = res.rows[0]?.value?.trim();
+  return val || null;
+}
+
+async function writeAppMetaValue(
+  key: string,
+  value: string,
+  db: DbExecutor = getDb()
+): Promise<void> {
+  await db.query(
+    `INSERT INTO app_meta (key, value) VALUES ($1, $2)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+    [key, value]
+  );
+}
+
+export async function getAiModelSettings(
+  db: DbExecutor = getDb()
+): Promise<AiModelSettings> {
+  const cached = modelSettingsCacheByDb.get(db as object);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  let geminiModel = env.geminiModel;
+  let groqModel = env.groqModel;
+  let chatProviderRaw: string | null = null;
+  let chatModelRaw: string | null = null;
+  let genProviderRaw: string | null = null;
+  let genModelRaw: string | null = null;
+
+  try {
+    const [gm, qm, cp, cm, gp, gmTask] = await Promise.all([
+      readAppMetaValue('gemini_model', db),
+      readAppMetaValue('groq_model', db),
+      readAppMetaValue('chat_provider', db),
+      readAppMetaValue('chat_model', db),
+      readAppMetaValue('generation_provider', db),
+      readAppMetaValue('generation_model', db),
+    ]);
+    if (gm) geminiModel = gm;
+    if (qm) groqModel = qm;
+    chatProviderRaw = cp;
+    chatModelRaw = cm;
+    genProviderRaw = gp;
+    genModelRaw = gmTask;
+  } catch {
+    // Fallback to environment defaults
+  }
+
+  const chatProvider: AiProvider = chatProviderRaw === 'groq' ? 'groq' : 'gemini';
+  const genProvider: AiProvider = genProviderRaw === 'groq' ? 'groq' : 'gemini';
+
+  const settings: AiModelSettings = {
+    geminiModel,
+    groqModel,
+    chat: {
+      provider: chatProvider,
+      model:
+        chatModelRaw ||
+        (chatProvider === 'groq' ? groqModel : geminiModel),
+    },
+    generation: {
+      provider: genProvider,
+      model:
+        genModelRaw ||
+        (genProvider === 'groq' ? groqModel : geminiModel),
+    },
+  };
+
+  modelSettingsCacheByDb.set(db as object, {
+    expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS,
+    value: settings,
+  });
+  return settings;
+}
+
+export async function setAiModelSettings(
+  patch: {
+    geminiModel?: string;
+    groqModel?: string;
+    chatProvider?: AiProvider;
+    chatModel?: string;
+    generationProvider?: AiProvider;
+    generationModel?: string;
+  },
+  db: DbExecutor = getDb()
+): Promise<AiModelSettings> {
+  const current = await getAiModelSettings(db);
+  const writes: Array<Promise<void>> = [];
+
+  let nextGeminiModel = current.geminiModel;
+  let nextGroqModel = current.groqModel;
+
+  if (patch.geminiModel !== undefined) {
+    nextGeminiModel = assertValidModelId(patch.geminiModel, 'Gemini');
+    writes.push(writeAppMetaValue('gemini_model', nextGeminiModel, db));
+  }
+  if (patch.groqModel !== undefined) {
+    nextGroqModel = assertValidModelId(patch.groqModel, 'Groq');
+    writes.push(writeAppMetaValue('groq_model', nextGroqModel, db));
+  }
+
+  if (patch.chatProvider !== undefined || patch.chatModel !== undefined) {
+    const provider: AiProvider =
+      patch.chatProvider === 'groq' || patch.chatProvider === 'gemini'
+        ? patch.chatProvider
+        : current.chat.provider;
+    const model =
+      patch.chatModel !== undefined
+        ? assertValidModelId(patch.chatModel, 'Chat')
+        : provider === 'groq'
+          ? nextGroqModel
+          : nextGeminiModel;
+    writes.push(writeAppMetaValue('chat_provider', provider, db));
+    writes.push(writeAppMetaValue('chat_model', model, db));
+    if (provider === 'groq' && patch.groqModel === undefined) {
+      nextGroqModel = model;
+      writes.push(writeAppMetaValue('groq_model', model, db));
+    }
+    if (provider === 'gemini' && patch.geminiModel === undefined) {
+      nextGeminiModel = model;
+      writes.push(writeAppMetaValue('gemini_model', model, db));
+    }
+  }
+
+  if (
+    patch.generationProvider !== undefined ||
+    patch.generationModel !== undefined
+  ) {
+    const provider: AiProvider =
+      patch.generationProvider === 'groq' ||
+      patch.generationProvider === 'gemini'
+        ? patch.generationProvider
+        : current.generation.provider;
+    const model =
+      patch.generationModel !== undefined
+        ? assertValidModelId(patch.generationModel, 'Concept generation')
+        : provider === 'groq'
+          ? nextGroqModel
+          : nextGeminiModel;
+    writes.push(writeAppMetaValue('generation_provider', provider, db));
+    writes.push(writeAppMetaValue('generation_model', model, db));
+    if (provider === 'groq' && patch.groqModel === undefined && patch.chatProvider !== 'groq') {
+      nextGroqModel = model;
+      writes.push(writeAppMetaValue('groq_model', model, db));
+    }
+    if (provider === 'gemini' && patch.geminiModel === undefined && patch.chatProvider !== 'gemini') {
+      nextGeminiModel = model;
+      writes.push(writeAppMetaValue('gemini_model', model, db));
+    }
+  }
+
+  await Promise.all(writes);
+  modelSettingsCacheByDb.delete(db as object);
+  return getAiModelSettings(db);
+}
+
 export async function getSelectedGroqModel(
   db: DbExecutor = getDb()
 ): Promise<string> {
-  try {
-    const res = await db.query<{ value: string }>(
-      `SELECT value FROM app_meta WHERE key = 'groq_model'`
-    );
-    const saved = res.rows[0]?.value?.trim();
-    if (saved) return saved;
-  } catch {
-    // Fallback to configured environment default
-  }
-  return env.groqModel;
+  const settings = await getAiModelSettings(db);
+  return settings.groqModel;
 }
 
 export async function setSelectedGroqModel(
   modelId: string,
   db: DbExecutor = getDb()
 ): Promise<string> {
-  const cleaned = modelId.trim();
-  const allowed = new Set<string>([
-    ...SUPPORTED_GROQ_MODELS.map((m) => m.id),
-    env.groqModel,
-  ]);
-  if (!cleaned || !allowed.has(cleaned)) {
-    throw new Error(`Unsupported Groq model: "${modelId}".`);
-  }
-  await db.query(
-    `INSERT INTO app_meta (key, value) VALUES ('groq_model', $1)
-     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-    [cleaned]
-  );
-  return cleaned;
+  const updated = await setAiModelSettings({ groqModel: modelId }, db);
+  return updated.groqModel;
 }
 
 export async function hasAnyConfiguredKey(

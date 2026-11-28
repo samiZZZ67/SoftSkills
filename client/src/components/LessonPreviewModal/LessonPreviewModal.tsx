@@ -1,23 +1,76 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, Maximize2, Minimize2, RefreshCw, X } from 'lucide-react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  Maximize2,
+  Minimize2,
+  Pause,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../../api/client';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import type { Lesson } from '../../types/course';
+import { formatLiveReadingClock } from '../../utils/readingTime';
+
+const IDLE_TIMEOUT_MS = 60_000;
+const AUTO_FLUSH_INTERVAL_MS = 10_000;
+const SHORT_LESSON_COMPLETE_MS = 2_000;
 
 interface LessonPreviewModalProps {
   lesson: Lesson | null;
+  lessons?: Lesson[];
+  onSelectLesson?: (lesson: Lesson) => void;
+  onRecordReading?: (
+    lessonId: string,
+    update: {
+      readProgress?: number;
+      deltaSeconds?: number;
+      allowDecrease?: boolean;
+    }
+  ) => void;
+  onFlushReading?: (lessonId: string, useKeepalive?: boolean) => void;
   onClose: () => void;
 }
 
-export function LessonPreviewModal({ lesson, onClose }: LessonPreviewModalProps) {
+export function LessonPreviewModal({
+  lesson,
+  lessons = [],
+  onSelectLesson,
+  onRecordReading,
+  onFlushReading,
+  onClose,
+}: LessonPreviewModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
   const [content, setContent] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
+
+  const [isTabVisible, setIsTabVisible] = useState<boolean>(() =>
+    typeof document !== 'undefined'
+      ? document.visibilityState === 'visible'
+      : true
+  );
+  const [isIdle, setIsIdle] = useState(false);
+
+  const onRecordReadingRef = useRef(onRecordReading);
+  onRecordReadingRef.current = onRecordReading;
+  const onFlushReadingRef = useRef(onFlushReading);
+  onFlushReadingRef.current = onFlushReading;
+
+  const bestProgressRef = useRef<number>(0);
+  const activeLessonIdRef = useRef<string | null>(null);
+  const shortLessonViewedMsRef = useRef<number>(0);
+  const isShortLessonRef = useRef<boolean>(false);
 
   useDialogFocus(Boolean(lesson), dialogRef, closeBtnRef, onClose, true);
 
@@ -36,21 +89,223 @@ export function LessonPreviewModal({ lesson, onClose }: LessonPreviewModalProps)
     }
   }, []);
 
+  const lessonId = lesson?.id ?? null;
+  const inlineMarkdown = lesson?.markdown_content;
+
   useEffect(() => {
-    if (!lesson) {
+    if (!lessonId) {
       setContent('');
       setError(null);
       setIsExpanded(false);
+      activeLessonIdRef.current = null;
       return;
     }
-    if (lesson.markdown_content) {
-      setContent(lesson.markdown_content);
+
+    activeLessonIdRef.current = lessonId;
+    bestProgressRef.current = lesson?.read_progress || 0;
+    shortLessonViewedMsRef.current = 0;
+    isShortLessonRef.current = false;
+    setIsIdle(false);
+
+    if (bodyRef.current) {
+      bodyRef.current.scrollTop = 0;
+    }
+
+    if (inlineMarkdown) {
+      setContent(inlineMarkdown);
+      setIsLoading(false);
+      setError(null);
+    } else {
+      setContent('');
+      void loadContent(lessonId);
+    }
+
+    return () => {
+      void onFlushReadingRef.current?.(lessonId, false);
+    };
+  }, [lessonId, inlineMarkdown, loadContent]);
+
+  // Keep bestProgressRef synced with manual mark/reset changes
+  useEffect(() => {
+    if (lesson) {
+      bestProgressRef.current = lesson.read_progress || 0;
+    }
+  }, [lesson?.id, lesson?.read_progress]);
+
+  const emitProgress = useCallback(
+    (targetLessonId: string, pct: number, allowDecrease: boolean = false) => {
+      const clamped = Math.min(100, Math.max(0, Math.round(pct)));
+      if (!allowDecrease && clamped <= bestProgressRef.current) return;
+      bestProgressRef.current = clamped;
+      onRecordReadingRef.current?.(targetLessonId, {
+        readProgress: clamped,
+        allowDecrease,
+      });
+    },
+    []
+  );
+
+  const measureScrollProgress = useCallback(() => {
+    const targetId = activeLessonIdRef.current;
+    const container = bodyRef.current;
+    if (!targetId || !container || isLoading || error || !content) return;
+
+    const { scrollTop, clientHeight, scrollHeight } = container;
+    if (scrollHeight <= 0 || clientHeight <= 0) return;
+
+    if (scrollHeight <= clientHeight + 24) {
+      isShortLessonRef.current = true;
+      if (bestProgressRef.current < 25) {
+        emitProgress(targetId, 25);
+      }
       return;
     }
-    void loadContent(lesson.id);
-  }, [lesson, loadContent]);
+
+    isShortLessonRef.current = false;
+    const ratio = (scrollTop + clientHeight) / scrollHeight;
+    let pct = Math.min(100, Math.max(1, Math.round(ratio * 100)));
+    if (scrollTop + clientHeight >= scrollHeight - 24 || pct >= 94) {
+      pct = 100;
+    }
+    emitProgress(targetId, pct);
+  }, [content, emitProgress, error, isLoading]);
+
+  // Measure initial visible fraction once content renders
+  useEffect(() => {
+    if (!lessonId || isLoading || error || !content) return;
+    const rafId = requestAnimationFrame(() => {
+      measureScrollProgress();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [lessonId, isLoading, error, content, isExpanded, measureScrollProgress]);
+
+  // Track browser tab visibility & page unload
+  useEffect(() => {
+    if (!lessonId) return;
+
+    const handleVisibility = () => {
+      const visible = document.visibilityState === 'visible';
+      setIsTabVisible(visible);
+      if (!visible) {
+        void onFlushReadingRef.current?.(lessonId, true);
+      }
+    };
+
+    const handlePageHide = () => {
+      void onFlushReadingRef.current?.(lessonId, true);
+    };
+
+    setIsTabVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [lessonId]);
+
+  // Track user activity to detect lesson inactivity (idle pause)
+  useEffect(() => {
+    if (!lessonId || isLoading || error || !content) return;
+
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const resetIdle = () => {
+      setIsIdle(false);
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        setIsIdle(true);
+        void onFlushReadingRef.current?.(lessonId, false);
+      }, IDLE_TIMEOUT_MS);
+    };
+
+    resetIdle();
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'pointermove',
+      'keydown',
+      'wheel',
+      'touchstart',
+    ];
+    for (const ev of events) {
+      window.addEventListener(ev, resetIdle, { passive: true });
+    }
+    const bodyEl = bodyRef.current;
+    bodyEl?.addEventListener('scroll', resetIdle, { passive: true });
+
+    return () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      for (const ev of events) {
+        window.removeEventListener(ev, resetIdle);
+      }
+      bodyEl?.removeEventListener('scroll', resetIdle);
+    };
+  }, [lessonId, isLoading, error, content]);
+
+  const isTrackingActive = Boolean(
+    lessonId && !isLoading && !error && content && isTabVisible && !isIdle
+  );
+
+  // Active time ticker + periodic sync
+  useEffect(() => {
+    if (!lessonId || !isTrackingActive) return;
+
+    let lastTickMs = Date.now();
+    let fractionalMs = 0;
+
+    const tickInterval = setInterval(() => {
+      const now = Date.now();
+      const deltaMs = Math.min(2000, Math.max(0, now - lastTickMs));
+      lastTickMs = now;
+      fractionalMs += deltaMs;
+
+      if (isShortLessonRef.current && bestProgressRef.current < 100) {
+        shortLessonViewedMsRef.current += deltaMs;
+        if (shortLessonViewedMsRef.current >= SHORT_LESSON_COMPLETE_MS) {
+          emitProgress(lessonId, 100);
+        }
+      }
+
+      if (fractionalMs >= 1000) {
+        const wholeSeconds = Math.floor(fractionalMs / 1000);
+        fractionalMs -= wholeSeconds * 1000;
+        if (wholeSeconds > 0) {
+          onRecordReadingRef.current?.(lessonId, { deltaSeconds: wholeSeconds });
+        }
+      }
+    }, 500);
+
+    const flushInterval = setInterval(() => {
+      void onFlushReadingRef.current?.(lessonId, false);
+    }, AUTO_FLUSH_INTERVAL_MS);
+
+    return () => {
+      clearInterval(tickInterval);
+      clearInterval(flushInterval);
+      const remainingMs = Math.min(2000, Math.max(0, Date.now() - lastTickMs));
+      fractionalMs += remainingMs;
+      const wholeSeconds = Math.floor(fractionalMs / 1000);
+      if (wholeSeconds > 0) {
+        onRecordReadingRef.current?.(lessonId, { deltaSeconds: wholeSeconds });
+      }
+      void onFlushReadingRef.current?.(lessonId, false);
+    };
+  }, [lessonId, isTrackingActive, emitProgress]);
 
   if (!lesson) return null;
+
+  const readableLessons = lessons.filter((l) =>
+    Boolean(l.has_content || l.markdown_content)
+  );
+  const currentIdx = readableLessons.findIndex((l) => l.id === lesson.id);
+  const prevLesson = currentIdx > 0 ? readableLessons[currentIdx - 1] : null;
+  const nextLesson =
+    currentIdx >= 0 && currentIdx < readableLessons.length - 1
+      ? readableLessons[currentIdx + 1]
+      : null;
+
+  const liveProgress = Math.min(100, Math.max(0, lesson.read_progress || 0));
+  const liveSeconds = Math.max(0, lesson.reading_seconds || 0);
+  const isCompleted = liveProgress >= 100;
 
   return (
     <div
@@ -78,7 +333,60 @@ export function LessonPreviewModal({ lesson, onClose }: LessonPreviewModalProps)
               {lesson.message_thread_id ?? 'unmapped'})
             </p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', flexShrink: 0 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              flexShrink: 0,
+              flexWrap: 'wrap',
+              justifyContent: 'flex-end',
+            }}
+          >
+            <span
+              className={`reading-status-pill mono ${
+                isTrackingActive
+                  ? 'reading-status-pill--active'
+                  : 'reading-status-pill--paused'
+              }`}
+              title={
+                isTrackingActive
+                  ? 'Actively tracking reading time'
+                  : 'Tracking paused while lesson is inactive or tab is hidden'
+              }
+            >
+              {isTrackingActive ? (
+                <Clock size={11} aria-hidden="true" />
+              ) : (
+                <Pause size={11} aria-hidden="true" />
+              )}
+              <span>
+                {isTrackingActive ? 'Tracking' : 'Paused'} ·{' '}
+                {formatLiveReadingClock(liveSeconds)}
+              </span>
+            </span>
+
+            <button
+              type="button"
+              className="btn btn-xs btn-secondary"
+              onClick={() => {
+                if (isCompleted) {
+                  emitProgress(lesson.id, 0, true);
+                } else {
+                  emitProgress(lesson.id, 100);
+                }
+                void onFlushReadingRef.current?.(lesson.id, false);
+              }}
+              title={
+                isCompleted
+                  ? 'Lesson marked as read (click to reset)'
+                  : 'Mark lesson as 100% read'
+              }
+            >
+              <Check size={12} aria-hidden="true" />
+              <span>{isCompleted ? 'Read (100%)' : `${liveProgress}% Read`}</span>
+            </button>
+
             <button
               type="button"
               className="btn btn-secondary btn-xs"
@@ -107,7 +415,20 @@ export function LessonPreviewModal({ lesson, onClose }: LessonPreviewModalProps)
           </div>
         </div>
 
-        <div className="modal-body">
+        <div className="modal-progress-bar" aria-hidden="true">
+          <div
+            className={`modal-progress-fill ${
+              isCompleted ? 'progress-fill--complete' : ''
+            }`}
+            style={{ width: `${liveProgress}%` }}
+          />
+        </div>
+
+        <div
+          ref={bodyRef}
+          className="modal-body"
+          onScroll={measureScrollProgress}
+        >
           {isLoading ? (
             <div
               role="status"
@@ -148,29 +469,58 @@ export function LessonPreviewModal({ lesson, onClose }: LessonPreviewModalProps)
           )}
         </div>
 
-        <div className="modal-footer">
-          <a
-            className="btn btn-secondary btn-sm"
-            href={api.getLessonMarkdownUrl(lesson.id)}
-            download={lesson.filename}
-            style={{ textDecoration: 'none' }}
-          >
-            <Download size={14} aria-hidden="true" />
-            <span>Download</span>
-          </a>
-          {isExpanded && (
-            <button
-              type="button"
+        <div className="modal-footer" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+            {onSelectLesson && (prevLesson || nextLesson) && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={!prevLesson}
+                  onClick={() => prevLesson && onSelectLesson(prevLesson)}
+                  title={prevLesson ? `Previous: Day ${prevLesson.study_day}` : undefined}
+                >
+                  <ChevronLeft size={14} aria-hidden="true" />
+                  <span>Prev</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={!nextLesson}
+                  onClick={() => nextLesson && onSelectLesson(nextLesson)}
+                  title={nextLesson ? `Next: Day ${nextLesson.study_day}` : undefined}
+                >
+                  <span>Next</span>
+                  <ChevronRight size={14} aria-hidden="true" />
+                </button>
+              </>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <a
               className="btn btn-secondary btn-sm"
-              onClick={() => setIsExpanded(false)}
+              href={api.getLessonMarkdownUrl(lesson.id)}
+              download={lesson.filename}
+              style={{ textDecoration: 'none' }}
             >
-              <Minimize2 size={13} aria-hidden="true" />
-              <span>Collapse</span>
+              <Download size={14} aria-hidden="true" />
+              <span>Download</span>
+            </a>
+            {isExpanded && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setIsExpanded(false)}
+              >
+                <Minimize2 size={13} aria-hidden="true" />
+                <span>Collapse</span>
+              </button>
+            )}
+            <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
+              Close
             </button>
-          )}
-          <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
-            Close
-          </button>
+          </div>
         </div>
       </div>
     </div>

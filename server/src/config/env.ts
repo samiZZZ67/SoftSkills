@@ -8,12 +8,39 @@ const __dirname = path.dirname(__filename);
 export const ROOT_DIR = path.resolve(__dirname, '../../..');
 dotenv.config({ path: path.join(ROOT_DIR, '.env') });
 
-export const SUPPORTED_GROQ_MODELS = [
-  { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile' },
-  { id: 'openai/gpt-oss-120b', label: 'OpenAI GPT-OSS 120B' },
-  { id: 'openai/gpt-oss-20b', label: 'OpenAI GPT-OSS 20B' },
-  { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant' },
+export const SUPPORTED_GEMINI_MODELS = [
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fast)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Ultra Fast)' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Deep Reasoning)' },
 ] as const;
+
+export const SUPPORTED_GROQ_MODELS = [
+  { id: 'openai/gpt-oss-20b', label: 'OpenAI GPT-OSS 20B (Fastest)' },
+  { id: 'openai/gpt-oss-120b', label: 'OpenAI GPT-OSS 120B (Balanced)' },
+  { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant' },
+  { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile' },
+] as const;
+
+export interface ModelOption {
+  id: string;
+  label: string;
+}
+
+export function getSupportedGeminiModels(): ModelOption[] {
+  const options: ModelOption[] = [...SUPPORTED_GEMINI_MODELS];
+  if (env.geminiModel && !options.some((m) => m.id === env.geminiModel)) {
+    options.push({ id: env.geminiModel, label: `${env.geminiModel} (.env)` });
+  }
+  return options;
+}
+
+export function getSupportedGroqModels(): ModelOption[] {
+  const options: ModelOption[] = [...SUPPORTED_GROQ_MODELS];
+  if (env.groqModel && !options.some((m) => m.id === env.groqModel)) {
+    options.push({ id: env.groqModel, label: `${env.groqModel} (.env)` });
+  }
+  return options;
+}
 
 export function parseProviderEnvApiKeys(
   prefix: 'GEMINI_API_KEY' | 'GROQ_API_KEY',

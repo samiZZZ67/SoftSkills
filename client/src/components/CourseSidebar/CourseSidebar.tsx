@@ -70,6 +70,10 @@ export function CourseSidebar({
           <ul className="course-list">
             {courses.map((course) => {
               const isSelected = course.id === selectedCourseId;
+              const progressPct = Math.min(
+                100,
+                Math.max(0, Math.round(course.reading_progress || 0))
+              );
               return (
                 <li key={course.id}>
                   <button
@@ -84,6 +88,26 @@ export function CourseSidebar({
                         p.{course.start_page}-{course.end_page} · {course.total_days}d
                       </span>
                       <CourseStatusBadge status={course.status} />
+                    </div>
+                    <div className="course-item-progress">
+                      <div
+                        className="progress-track"
+                        role="progressbar"
+                        aria-label={`Reading progress for ${course.name}`}
+                        aria-valuenow={progressPct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <div
+                          className={`progress-fill ${
+                            progressPct >= 100 ? 'progress-fill--complete' : ''
+                          }`}
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                      <span className="course-item-progress-pct mono">
+                        {progressPct}%
+                      </span>
                     </div>
                   </button>
                 </li>

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import type { QueryResult, QueryResultRow } from 'pg';
 import type { DbExecutor } from '../src/db/connection.js';
 import type {
@@ -89,6 +90,17 @@ export class InMemoryStorageBackend implements StorageBackend {
       throw new Error(`Missing test asset: ${params.publicId}`);
     }
     return entry.data.toString('utf-8');
+  }
+
+  async fetchRawStream(params: {
+    publicId: string;
+    resourceType?: CloudinaryResourceType;
+  }): Promise<Readable> {
+    const entry = this.files.get(params.publicId);
+    if (!entry) {
+      throw new Error(`Missing test asset: ${params.publicId}`);
+    }
+    return Readable.from(entry.data);
   }
 
   getSignedUrl(
@@ -370,6 +382,9 @@ export class InMemoryPgExecutor implements DbExecutor {
         learning_objectives: params[9],
         prerequisite_summary: params[10],
         has_content: false,
+        read_progress: 0,
+        reading_seconds: 0,
+        last_read_at: null,
         status: 'planned',
         delivery_mode: null,
         retry_count: 0,
@@ -451,6 +466,60 @@ export class InMemoryPgExecutor implements DbExecutor {
         updated_at: params[2],
       });
       return qr([] as T[], 1);
+    }
+
+    if (sql.startsWith('UPDATE lessons SET read_progress = CASE')) {
+      const l = this.lessons.get(String(params[4]));
+      if (!l) return qr([] as T[], 0);
+      const nextProg = params[0] === null || params[0] === undefined ? null : Number(params[0]);
+      const allowDecrease = Boolean(params[1]);
+      const deltaSeconds = Math.max(0, Number(params[2] || 0));
+      const nowIso = String(params[3]);
+
+      const currentProg = Number(l.read_progress || 0);
+      if (nextProg !== null) {
+        l.read_progress = allowDecrease ? nextProg : Math.max(currentProg, nextProg);
+      }
+      l.reading_seconds = Number(l.reading_seconds || 0) + deltaSeconds;
+      if (deltaSeconds > 0 || (nextProg !== null && nextProg > 0)) {
+        l.last_read_at = nowIso;
+      }
+      l.updated_at = nowIso;
+      return qr([] as T[], 1);
+    }
+
+    if (sql.includes('SUM(reading_seconds)') && sql.includes('FROM lessons')) {
+      const targetCourseId = sql.includes('WHERE course_id = $1')
+        ? String(params[0])
+        : null;
+      const byCourse = new Map<
+        string,
+        {
+          course_id: string;
+          lessons_count: number;
+          lessons_read_count: number;
+          sum_read_progress: number;
+          total_reading_seconds: number;
+        }
+      >();
+      for (const l of this.lessons.values()) {
+        const cid = String(l.course_id);
+        if (targetCourseId && cid !== targetCourseId) continue;
+        const curr = byCourse.get(cid) || {
+          course_id: cid,
+          lessons_count: 0,
+          lessons_read_count: 0,
+          sum_read_progress: 0,
+          total_reading_seconds: 0,
+        };
+        const prog = Number(l.read_progress || 0);
+        curr.lessons_count += 1;
+        if (prog >= 100) curr.lessons_read_count += 1;
+        curr.sum_read_progress += prog;
+        curr.total_reading_seconds += Number(l.reading_seconds || 0);
+        byCourse.set(cid, curr);
+      }
+      return qr(Array.from(byCourse.values()) as unknown as T[]);
     }
 
     if (sql.startsWith("SELECT MIN(study_day) AS next_day FROM lessons")) {

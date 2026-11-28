@@ -7,6 +7,7 @@ import type {
   GeminiApiKeyInfo,
   GroqModelOption,
   ProviderSummary,
+  TaskModelSetting,
 } from '../../types/course';
 import { GeminiKeyRow } from './GeminiKeyRow';
 
@@ -16,6 +17,42 @@ interface GeminiKeysModalProps {
   onKeysChanged?: () => void;
 }
 
+const DEFAULT_GEMINI_MODELS: GroqModelOption[] = [
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fast)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Ultra Fast)' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Deep Reasoning)' },
+];
+
+const DEFAULT_GROQ_MODELS: GroqModelOption[] = [
+  { id: 'openai/gpt-oss-20b', label: 'OpenAI GPT-OSS 20B (Fastest)' },
+  { id: 'openai/gpt-oss-120b', label: 'OpenAI GPT-OSS 120B (Balanced)' },
+  { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant' },
+  { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile' },
+];
+
+function encodeChoice(provider: AiProvider, model: string): string {
+  return `${provider}::${model}`;
+}
+
+function decodeChoice(encoded: string): TaskModelSetting | null {
+  const sep = encoded.indexOf('::');
+  if (sep === -1) return null;
+  const provider = encoded.slice(0, sep) === 'groq' ? 'groq' : 'gemini';
+  const model = encoded.slice(sep + 2).trim();
+  if (!model) return null;
+  return { provider, model };
+}
+
+function withCurrentModel(
+  options: GroqModelOption[],
+  provider: AiProvider,
+  setting: TaskModelSetting
+): GroqModelOption[] {
+  if (setting.provider !== provider || !setting.model) return options;
+  if (options.some((m) => m.id === setting.model)) return options;
+  return [...options, { id: setting.model, label: `${setting.model} (Custom)` }];
+}
+
 export function GeminiKeysModal({
   isOpen,
   onClose,
@@ -23,18 +60,32 @@ export function GeminiKeysModal({
 }: GeminiKeysModalProps) {
   const [providerTab, setProviderTab] = useState<AiProvider>('gemini');
   const [keys, setKeys] = useState<GeminiApiKeyInfo[]>([]);
-  const [geminiModel, setGeminiModel] = useState('gemini-3.5-flash');
-  const [groqModel, setGroqModel] = useState('llama-3.3-70b-versatile');
-  const [supportedGroqModels, setSupportedGroqModels] = useState<GroqModelOption[]>([
-    { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile' },
-    { id: 'openai/gpt-oss-120b', label: 'OpenAI GPT-OSS 120B' },
-    { id: 'openai/gpt-oss-20b', label: 'OpenAI GPT-OSS 20B' },
-    { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant' },
-  ]);
+  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
+  const [groqModel, setGroqModel] = useState('openai/gpt-oss-20b');
+  const [chatSetting, setChatSetting] = useState<TaskModelSetting>({
+    provider: 'gemini',
+    model: 'gemini-2.5-flash',
+  });
+  const [generationSetting, setGenerationSetting] = useState<TaskModelSetting>({
+    provider: 'gemini',
+    model: 'gemini-2.5-flash',
+  });
+  const [supportedGeminiModels, setSupportedGeminiModels] = useState<
+    GroqModelOption[]
+  >(DEFAULT_GEMINI_MODELS);
+  const [supportedGroqModels, setSupportedGroqModels] = useState<
+    GroqModelOption[]
+  >(DEFAULT_GROQ_MODELS);
   const [providers, setProviders] = useState<{
     gemini: ProviderSummary;
     groq: ProviderSummary;
   } | null>(null);
+
+  const [customTarget, setCustomTarget] = useState<'chat' | 'generation' | null>(
+    null
+  );
+  const [customProvider, setCustomProvider] = useState<AiProvider>('gemini');
+  const [customModelInput, setCustomModelInput] = useState('');
 
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [labelInput, setLabelInput] = useState('');
@@ -66,6 +117,11 @@ export function GeminiKeysModal({
       setKeys(res.keys);
       setGeminiModel(res.model);
       if (res.groqModel) setGroqModel(res.groqModel);
+      if (res.chatSetting) setChatSetting(res.chatSetting);
+      if (res.generationSetting) setGenerationSetting(res.generationSetting);
+      if (res.supportedGeminiModels?.length) {
+        setSupportedGeminiModels(res.supportedGeminiModels);
+      }
       if (res.supportedGroqModels?.length) {
         setSupportedGroqModels(res.supportedGroqModels);
       }
@@ -73,7 +129,7 @@ export function GeminiKeysModal({
     } catch (err) {
       setNotice({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Failed to load API keys.',
+        text: err instanceof Error ? err.message : 'Failed to load AI settings.',
       });
     } finally {
       setIsLoading(false);
@@ -82,6 +138,7 @@ export function GeminiKeysModal({
 
   useEffect(() => {
     if (isOpen) {
+      setCustomTarget(null);
       void loadKeys();
     }
   }, [isOpen, loadKeys]);
@@ -97,6 +154,78 @@ export function GeminiKeysModal({
   const groqReadyCount = keys.filter(
     (k) => k.provider === 'groq' && k.status === 'active'
   ).length;
+
+  async function saveModelPatch(patch: Parameters<typeof api.updateAiSettings>[0]) {
+    if (modelLockRef.current) return;
+    modelLockRef.current = true;
+    setIsSavingModel(true);
+    setNotice(null);
+    try {
+      const res = await api.updateAiSettings(patch);
+      setGeminiModel(res.model);
+      setGroqModel(res.groqModel);
+      setChatSetting(res.chatSetting);
+      setGenerationSetting(res.generationSetting);
+      if (res.supportedGeminiModels?.length) {
+        setSupportedGeminiModels(res.supportedGeminiModels);
+      }
+      if (res.supportedGroqModels?.length) {
+        setSupportedGroqModels(res.supportedGroqModels);
+      }
+      if (res.providers) setProviders(res.providers);
+      onKeysChanged?.();
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update AI model setting.',
+      });
+    } finally {
+      modelLockRef.current = false;
+      setIsSavingModel(false);
+    }
+  }
+
+  function handleTaskSelectChange(
+    task: 'chat' | 'generation',
+    rawValue: string
+  ) {
+    if (rawValue === '__custom__') {
+      const current = task === 'chat' ? chatSetting : generationSetting;
+      setCustomTarget(task);
+      setCustomProvider(current.provider);
+      setCustomModelInput(current.model);
+      return;
+    }
+    const decoded = decodeChoice(rawValue);
+    if (!decoded) return;
+    setCustomTarget(null);
+    if (task === 'chat') {
+      void saveModelPatch({
+        chatProvider: decoded.provider,
+        chatModel: decoded.model,
+      });
+    } else {
+      void saveModelPatch({
+        generationProvider: decoded.provider,
+        generationModel: decoded.model,
+      });
+    }
+  }
+
+  async function handleSaveCustomModel(e: React.FormEvent) {
+    e.preventDefault();
+    if (!customTarget || !customModelInput.trim()) return;
+    const model = customModelInput.trim();
+    if (customTarget === 'chat') {
+      await saveModelPatch({ chatProvider: customProvider, chatModel: model });
+    } else {
+      await saveModelPatch({
+        generationProvider: customProvider,
+        generationModel: model,
+      });
+    }
+    setCustomTarget(null);
+  }
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -130,27 +259,6 @@ export function GeminiKeysModal({
     } finally {
       addLockRef.current = false;
       setIsAdding(false);
-    }
-  }
-
-  async function handleGroqModelChange(nextModel: string) {
-    if (modelLockRef.current) return;
-    modelLockRef.current = true;
-    setIsSavingModel(true);
-    setNotice(null);
-    try {
-      const res = await api.updateAiSettings(nextModel);
-      setGroqModel(res.groqModel);
-      if (res.providers) setProviders(res.providers);
-      onKeysChanged?.();
-    } catch (err) {
-      setNotice({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Failed to update Groq model.',
-      });
-    } finally {
-      modelLockRef.current = false;
-      setIsSavingModel(false);
     }
   }
 
@@ -200,6 +308,27 @@ export function GeminiKeysModal({
     }
   }
 
+  const chatGeminiOptions = withCurrentModel(
+    supportedGeminiModels,
+    'gemini',
+    chatSetting
+  );
+  const chatGroqOptions = withCurrentModel(
+    supportedGroqModels,
+    'groq',
+    chatSetting
+  );
+  const genGeminiOptions = withCurrentModel(
+    supportedGeminiModels,
+    'gemini',
+    generationSetting
+  );
+  const genGroqOptions = withCurrentModel(
+    supportedGroqModels,
+    'groq',
+    generationSetting
+  );
+
   return (
     <div
       className="modal-backdrop"
@@ -214,17 +343,17 @@ export function GeminiKeysModal({
         <div className="modal-header">
           <div>
             <h2 id="ai-keys-title" className="panel-title">
-              AI Providers &amp; API Keys
+              AI Models &amp; API Keys
             </h2>
             <p className="panel-subtitle mono">
-              Primary: {geminiModel} · Fallback: {groqModel}
+              Chat: {chatSetting.model} · Generation: {generationSetting.model}
             </p>
           </div>
           <button
             ref={closeBtnRef}
             type="button"
             className="btn btn-ghost btn-xs btn-icon"
-            aria-label="Close API keys dialog"
+            aria-label="Close AI models and API keys dialog"
             onClick={onClose}
             disabled={isAdding}
           >
@@ -232,7 +361,119 @@ export function GeminiKeysModal({
           </button>
         </div>
 
-        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <section className="ai-settings-card" aria-label="AI model selection by task">
+            <div className="form-grid form-grid--two">
+              <div className="field">
+                <label htmlFor="chat-model-select" className="field-label">
+                  Chat AI Model
+                </label>
+                <select
+                  id="chat-model-select"
+                  className="field-select mono"
+                  value={encodeChoice(chatSetting.provider, chatSetting.model)}
+                  disabled={isSavingModel || isLoading}
+                  onChange={(e) => handleTaskSelectChange('chat', e.target.value)}
+                >
+                  <optgroup label="Gemini">
+                    {chatGeminiOptions.map((m) => (
+                      <option key={`chat_g_${m.id}`} value={encodeChoice('gemini', m.id)}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Groq (Low Latency)">
+                    {chatGroqOptions.map((m) => (
+                      <option key={`chat_q_${m.id}`} value={encodeChoice('groq', m.id)}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <option value="__custom__">Enter custom model ID...</option>
+                </select>
+                <span className="field-hint">
+                  Used in AI Chat (runs {chatSetting.provider === 'groq' ? 'Groq' : 'Gemini'} first, fast non-thinking mode).
+                </span>
+              </div>
+
+              <div className="field">
+                <label htmlFor="generation-model-select" className="field-label">
+                  Concept &amp; Lesson Generation Model
+                </label>
+                <select
+                  id="generation-model-select"
+                  className="field-select mono"
+                  value={encodeChoice(
+                    generationSetting.provider,
+                    generationSetting.model
+                  )}
+                  disabled={isSavingModel || isLoading}
+                  onChange={(e) =>
+                    handleTaskSelectChange('generation', e.target.value)
+                  }
+                >
+                  <optgroup label="Gemini">
+                    {genGeminiOptions.map((m) => (
+                      <option key={`gen_g_${m.id}`} value={encodeChoice('gemini', m.id)}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Groq (Low Latency)">
+                    {genGroqOptions.map((m) => (
+                      <option key={`gen_q_${m.id}`} value={encodeChoice('groq', m.id)}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <option value="__custom__">Enter custom model ID...</option>
+                </select>
+                <span className="field-hint">
+                  Used for topic detection, syllabus planning, and lesson generation.
+                </span>
+              </div>
+            </div>
+
+            {customTarget && (
+              <form className="ai-custom-model-row" onSubmit={handleSaveCustomModel}>
+                <select
+                  aria-label="Custom model provider"
+                  className="field-select"
+                  style={{ width: 'auto' }}
+                  value={customProvider}
+                  disabled={isSavingModel}
+                  onChange={(e) => setCustomProvider(e.target.value as AiProvider)}
+                >
+                  <option value="gemini">Gemini</option>
+                  <option value="groq">Groq</option>
+                </select>
+                <input
+                  type="text"
+                  className="field-input mono"
+                  aria-label="Custom model ID"
+                  placeholder="e.g., gemini-2.5-flash or openai/gpt-oss-20b"
+                  value={customModelInput}
+                  disabled={isSavingModel}
+                  onChange={(e) => setCustomModelInput(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-xs"
+                  disabled={isSavingModel || !customModelInput.trim()}
+                >
+                  Apply
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={() => setCustomTarget(null)}
+                >
+                  Cancel
+                </button>
+              </form>
+            )}
+          </section>
+
           <div className="provider-tabs">
             <div className="segmented" role="tablist" aria-label="AI Provider">
               <button
@@ -266,7 +507,7 @@ export function GeminiKeysModal({
             {providerTab === 'groq' ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <label htmlFor="groq-model-select" className="field-label">
-                  Model
+                  Fallback Model
                 </label>
                 <select
                   id="groq-model-select"
@@ -274,7 +515,9 @@ export function GeminiKeysModal({
                   style={{ width: 'auto', minWidth: '190px' }}
                   value={groqModel}
                   disabled={isSavingModel || isLoading}
-                  onChange={(e) => void handleGroqModelChange(e.target.value)}
+                  onChange={(e) =>
+                    void saveModelPatch({ groqModel: e.target.value })
+                  }
                 >
                   {supportedGroqModels.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -284,8 +527,8 @@ export function GeminiKeysModal({
                 </select>
               </div>
             ) : (
-              <span className="env-pill mono" title="Primary model with automatic fallback to Groq">
-                {providers ? `${providers.gemini.active}/${providers.gemini.total} active` : geminiModel}
+              <span className="env-pill mono" title="Default Gemini model and active key count">
+                {providers ? `${providers.gemini.active}/${providers.gemini.total} active · ${geminiModel}` : geminiModel}
               </span>
             )}
           </div>

@@ -5,6 +5,7 @@ import {
   getLessonById,
   listDeliveryLogs,
   listLessonsByCourse,
+  recordLessonReadingActivity,
 } from '../db/lessonRepo.js';
 import {
   deliverLessonManually,
@@ -64,6 +65,46 @@ lessonsRouter.get('/:id/markdown', async (req, res) => {
     const message = err instanceof Error ? err.message : String(err);
     res.status(502).json({ error: `Failed to download lesson: ${message}` });
   }
+});
+
+lessonsRouter.post('/:id/reading', async (req, res) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  let readProgress: number | undefined;
+  if (body.read_progress !== undefined && body.read_progress !== null) {
+    const parsed = Number(body.read_progress);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+      res
+        .status(400)
+        .json({ error: 'read_progress must be a number between 0 and 100.' });
+      return;
+    }
+    readProgress = parsed;
+  }
+
+  let deltaSeconds: number | undefined;
+  if (body.delta_seconds !== undefined && body.delta_seconds !== null) {
+    const parsed = Number(body.delta_seconds);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      res
+        .status(400)
+        .json({ error: 'delta_seconds must be a non-negative number.' });
+      return;
+    }
+    deltaSeconds = parsed;
+  }
+
+  const updated = await recordLessonReadingActivity(req.params.id, {
+    read_progress: readProgress,
+    delta_seconds: deltaSeconds,
+    allow_decrease: Boolean(body.allow_decrease),
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'Lesson not found.' });
+    return;
+  }
+
+  const course = await getCourseById(updated.course_id);
+  res.json({ lesson: updated, course });
 });
 
 lessonsRouter.post('/:id/regenerate', async (req, res) => {

@@ -40,6 +40,10 @@ export interface StorageBackend {
     publicId: string;
     resourceType?: CloudinaryResourceType;
   }): Promise<string>;
+  fetchRawStream(params: {
+    publicId: string;
+    resourceType?: CloudinaryResourceType;
+  }): Promise<Readable>;
   getSignedUrl(
     publicId: string,
     resourceType: CloudinaryResourceType
@@ -235,6 +239,13 @@ const defaultCloudinaryStorage: StorageBackend = {
   async fetchRawText({ publicId, resourceType = 'raw' }) {
     const response = await fetchFromSignedCandidates(publicId, resourceType);
     return response.text();
+  },
+
+  async fetchRawStream({ publicId, resourceType = 'raw' }) {
+    const response = await fetchFromSignedCandidates(publicId, resourceType);
+    return Readable.fromWeb(
+      response.body as unknown as import('node:stream/web').ReadableStream
+    );
   },
 
   getSignedUrl(publicId, resourceType) {

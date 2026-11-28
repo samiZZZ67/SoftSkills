@@ -38,10 +38,14 @@ export function TopBar({ health, onOpenKeysModal }: TopBarProps) {
           type="button"
           className="btn btn-secondary btn-sm"
           onClick={onOpenKeysModal}
-          title="Manage Gemini & Groq API keys and fallback model"
+          title={
+            health?.chatSetting && health?.generationSetting
+              ? `AI Models & API Keys (Chat: ${health.chatSetting.model} · Generation: ${health.generationSetting.model})`
+              : 'Manage AI models for chat & generation and API keys'
+          }
         >
           <KeyRound size={13} aria-hidden="true" />
-          <span>API Keys</span>
+          <span>Models &amp; Keys</span>
         </button>
       </div>
     </header>

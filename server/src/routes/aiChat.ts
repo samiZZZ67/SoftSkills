@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { chatWithGemini, type ChatTurn } from '../ai/geminiClient.js';
+import { chatWithAi, type ChatTurn } from '../ai/geminiClient.js';
 import { getCourseById } from '../db/courseRepo.js';
 import { sanitizeErrorMessage } from '../db/geminiKeyRepo.js';
 import { listLessonsByCourse } from '../db/lessonRepo.js';
@@ -35,9 +35,12 @@ aiChatRouter.post('/chat', async (req, res) => {
 
     let courseContext = '';
     if (typeof body.courseId === 'string' && body.courseId.trim()) {
-      const course = await getCourseById(body.courseId.trim());
+      const courseId = body.courseId.trim();
+      const [course, lessons] = await Promise.all([
+        getCourseById(courseId),
+        listLessonsByCourse(courseId),
+      ]);
       if (course) {
-        const lessons = await listLessonsByCourse(course.id);
         const topicsText =
           course.topics.length > 0
             ? course.topics
@@ -73,12 +76,12 @@ aiChatRouter.post('/chat', async (req, res) => {
       }
     }
 
-    const reply = await chatWithGemini({
+    const result = await chatWithAi({
       message,
       history,
       courseContext,
     });
-    res.json({ reply });
+    res.json(result);
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : 'AI chat request failed.';
     const safeMsg = sanitizeErrorMessage(rawMsg);

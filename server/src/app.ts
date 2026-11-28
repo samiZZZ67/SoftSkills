@@ -2,10 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import cors from 'cors';
 import express from 'express';
-import { env, normalizeCorsOrigin } from './config/env.js';
+import {
+  env,
+  getSupportedGeminiModels,
+  getSupportedGroqModels,
+  normalizeCorsOrigin,
+} from './config/env.js';
 import { checkDatabaseHealth } from './db/connection.js';
 import {
-  getSelectedGroqModel,
+  getAiModelSettings,
   hasAnyConfiguredKey,
   listAiKeys,
 } from './db/geminiKeyRepo.js';
@@ -133,10 +138,10 @@ export function createApp(): express.Express {
     _req: express.Request,
     res: express.Response
   ) => {
-    const [dbOk, aiOk, groqModel, keys] = await Promise.all([
+    const [dbOk, aiOk, aiSettings, keys] = await Promise.all([
       checkDatabaseHealth(),
       hasAnyConfiguredKey(),
-      getSelectedGroqModel(),
+      getAiModelSettings(),
       listAiKeys().catch(() => []),
     ]);
     const geminiCount = keys.filter(
@@ -151,9 +156,13 @@ export function createApp(): express.Express {
       database: dbOk ? 'connected' : 'unreachable',
       cloudinaryConfigured: getStorage().isConfigured(),
       geminiConfigured: geminiCount > 0 || aiOk,
-      geminiModel: env.geminiModel,
+      geminiModel: aiSettings.geminiModel,
       groqConfigured: groqCount > 0 || env.groqApiKeys.length > 0,
-      groqModel,
+      groqModel: aiSettings.groqModel,
+      chatSetting: aiSettings.chat,
+      generationSetting: aiSettings.generation,
+      supportedGeminiModels: getSupportedGeminiModels(),
+      supportedGroqModels: getSupportedGroqModels(),
       telegramConfigured: Boolean(env.telegramBotToken),
       defaultTimezone: env.defaultTimezone,
     });

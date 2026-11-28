@@ -516,3 +516,222 @@ test('Schedule date/time override, manual Day 1 advancement without gap, and man
 
   await fetch(`${baseUrl}/api/courses/${course.id}`, { method: 'DELETE' });
 });
+
+test('PDF preview endpoint streams exact uploaded PDF bytes inline and reading tracker persists progress & hours', async () => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { resolvePythonWithPyMuPdf } = await import(
+    '../src/extractor/pdfExtractor.js'
+  );
+  const execFileAsync = promisify(execFile);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'course-pdf-api-test-'));
+  const pdfPath = path.join(tmpDir, 'original_deck.pdf');
+
+  try {
+    const py = await resolvePythonWithPyMuPdf();
+    await execFileAsync(py.bin, [
+      ...py.baseArgs,
+      '-c',
+      'import sys, pymupdf; d = pymupdf.open(); p = d.new_page(); p.insert_text((72, 72), "Exact PDF Content"); d.save(sys.argv[1])',
+      pdfPath,
+    ]);
+    const originalPdfBytes = fs.readFileSync(pdfPath);
+
+    const form = new FormData();
+    form.append('name', 'PDF Preview & Reading Course');
+    form.append(
+      'file',
+      new Blob([originalPdfBytes], { type: 'application/pdf' }),
+      'original_deck.pdf'
+    );
+
+    const uploadRes = await fetch(`${baseUrl}/api/courses/upload`, {
+      method: 'POST',
+      body: form,
+    });
+    assert.equal(uploadRes.status, 201);
+    const { course } = (await uploadRes.json()) as {
+      course: {
+        id: string;
+        source_type: string;
+        reading_progress: number;
+        total_reading_seconds: number;
+      };
+    };
+    assert.equal(course.source_type, 'pdf');
+    assert.equal(course.reading_progress, 0);
+    assert.equal(course.total_reading_seconds, 0);
+
+    // Original PDF preview endpoint returns exact uploaded bytes with inline disposition
+    const pdfRes = await fetch(`${baseUrl}/api/courses/${course.id}/pdf`);
+    assert.equal(pdfRes.status, 200);
+    assert.equal(pdfRes.headers.get('content-type'), 'application/pdf');
+    assert.match(pdfRes.headers.get('content-disposition') || '', /^inline;/);
+    const streamedBytes = Buffer.from(await pdfRes.arrayBuffer());
+    assert.equal(Buffer.compare(streamedBytes, originalPdfBytes), 0);
+
+    // Setup topic and two lessons to test progress + reading hours aggregation
+    const patchRes = await fetch(`${baseUrl}/api/courses/${course.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'PDF Preview & Reading Course',
+        start_page: 1,
+        end_page: 1,
+        total_days: 2,
+        daily_send_time: '09:00',
+        timezone: 'UTC',
+        day_numbering_mode: 'topic',
+        telegram_chat_id: '6082520260',
+        telegram_group_name: 'Reading Cohort',
+        topics: [
+          {
+            course_topic_name: 'Core',
+            topic_slug: 'core',
+            telegram_topic_name: 'Core Lessons',
+            telegram_identifier: '6082520260/7',
+          },
+        ],
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = (await patchRes.json()) as {
+      course: { topics: Array<{ id: string }> };
+    };
+
+    const [lesson1, lesson2] = await insertPlannedLessons(course.id, [
+      {
+        topic_id: patched.course.topics[0].id,
+        study_day: 1,
+        topic_day_number: 1,
+        filename: 'core1.md',
+        title: 'Part One',
+        source_pages: [1],
+        outline_sections: ['Part One'],
+        learning_objectives: 'Obj 1',
+        prerequisite_summary: '',
+      },
+      {
+        topic_id: patched.course.topics[0].id,
+        study_day: 2,
+        topic_day_number: 2,
+        filename: 'core2.md',
+        title: 'Part Two',
+        source_pages: [1],
+        outline_sections: ['Part Two'],
+        learning_objectives: 'Obj 2',
+        prerequisite_summary: 'Part One',
+      },
+    ]);
+
+    // First reading update on lesson 1: 50% read, 90 seconds
+    const read1 = await fetch(`${baseUrl}/api/lessons/${lesson1.id}/reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read_progress: 50, delta_seconds: 90 }),
+    });
+    assert.equal(read1.status, 200);
+    const r1Json = (await read1.json()) as {
+      lesson: { read_progress: number; reading_seconds: number; last_read_at: string | null };
+      course: { reading_progress: number; total_reading_seconds: number; lessons_read_count: number };
+    };
+    assert.equal(r1Json.lesson.read_progress, 50);
+    assert.equal(r1Json.lesson.reading_seconds, 90);
+    assert.ok(r1Json.lesson.last_read_at);
+    assert.equal(r1Json.course.reading_progress, 25); // (50 + 0) / 2
+    assert.equal(r1Json.course.total_reading_seconds, 90);
+    assert.equal(r1Json.course.lessons_read_count, 0);
+
+    // Lower scroll value without allow_decrease must NOT reduce read_progress, while seconds accumulate
+    const read2 = await fetch(`${baseUrl}/api/lessons/${lesson1.id}/reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read_progress: 20, delta_seconds: 30 }),
+    });
+    assert.equal(read2.status, 200);
+    const r2Json = (await read2.json()) as {
+      lesson: { read_progress: number; reading_seconds: number };
+      course: { reading_progress: number; total_reading_seconds: number };
+    };
+    assert.equal(r2Json.lesson.read_progress, 50);
+    assert.equal(r2Json.lesson.reading_seconds, 120);
+    assert.equal(r2Json.course.total_reading_seconds, 120);
+
+    // Complete lesson 1 (100%) + read 3600s on lesson 2 (50%)
+    await fetch(`${baseUrl}/api/lessons/${lesson1.id}/reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read_progress: 100, delta_seconds: 60 }),
+    });
+    await fetch(`${baseUrl}/api/lessons/${lesson2.id}/reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read_progress: 50, delta_seconds: 3600 }),
+    });
+
+    const listRes = await fetch(`${baseUrl}/api/courses`);
+    assert.equal(listRes.status, 200);
+    const listJson = (await listRes.json()) as {
+      courses: Array<{
+        id: string;
+        reading_progress: number;
+        total_reading_seconds: number;
+        lessons_count: number;
+        lessons_read_count: number;
+      }>;
+    };
+    const listedCourse = listJson.courses.find((c) => c.id === course.id)!;
+    assert.equal(listedCourse.reading_progress, 75); // (100 + 50) / 2
+    assert.equal(listedCourse.total_reading_seconds, 3780); // 180 + 3600
+    assert.equal(listedCourse.lessons_count, 2);
+    assert.equal(listedCourse.lessons_read_count, 1);
+
+    // Validation & error guards on reading & pdf endpoints
+    const badReadingProg = await fetch(`${baseUrl}/api/lessons/${lesson1.id}/reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read_progress: 120 }),
+    });
+    assert.equal(badReadingProg.status, 400);
+
+    const badReadingSecs = await fetch(`${baseUrl}/api/lessons/${lesson1.id}/reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delta_seconds: -5 }),
+    });
+    assert.equal(badReadingSecs.status, 400);
+
+    const missingLessonReading = await fetch(`${baseUrl}/api/lessons/non-existent/reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delta_seconds: 10 }),
+    });
+    assert.equal(missingLessonReading.status, 404);
+
+    // Non-PDF course rejects /pdf preview cleanly
+    const mdForm = new FormData();
+    mdForm.append('name', 'Markdown Only Course');
+    mdForm.append(
+      'file',
+      new Blob(['# MD Only\nHello'], { type: 'text/markdown' }),
+      'only.md'
+    );
+    const mdUp = await fetch(`${baseUrl}/api/courses/upload`, {
+      method: 'POST',
+      body: mdForm,
+    });
+    assert.equal(mdUp.status, 201);
+    const { course: mdCourse } = (await mdUp.json()) as { course: { id: string } };
+    const mdPdfRes = await fetch(`${baseUrl}/api/courses/${mdCourse.id}/pdf`);
+    assert.equal(mdPdfRes.status, 400);
+    await fetch(`${baseUrl}/api/courses/${mdCourse.id}`, { method: 'DELETE' });
+
+    await fetch(`${baseUrl}/api/courses/${course.id}`, { method: 'DELETE' });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

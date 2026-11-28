@@ -1,16 +1,16 @@
-import { GoogleGenAI } from '@google/genai';
-import { env } from '../config/env.js';
+import { GoogleGenAI, type GenerateContentConfig } from '@google/genai';
 import {
-  getSelectedGroqModel,
+  getAiModelSettings,
   markGeminiKeyInvalid,
   markGeminiKeyRateLimited,
   markGeminiKeySuccess,
   sanitizeErrorMessage,
   selectCandidateKeysByProvider,
   type AiProvider,
+  type AiTaskKind,
 } from '../db/geminiKeyRepo.js';
 
-export type { AiProvider };
+export type { AiProvider, AiTaskKind };
 
 export class GeminiApiError extends Error {
   readonly retryable: boolean;
@@ -22,7 +22,7 @@ export class GeminiApiError extends Error {
   }
 }
 
-type ErrorKind = 'quota' | 'invalid' | 'transient' | 'fatal';
+type ErrorKind = 'quota' | 'invalid' | 'model_error' | 'transient' | 'fatal';
 
 export function classifyGeminiError(err: unknown): {
   kind: ErrorKind;
@@ -44,6 +44,17 @@ export function classifyGeminiError(err: unknown): {
     /\b403\b/.test(low)
   ) {
     return { kind: 'invalid', cooldownSeconds: 0, message: rawMsg };
+  }
+
+  if (
+    low.includes('is not found') ||
+    low.includes('model_not_found') ||
+    low.includes('model not found') ||
+    low.includes('not supported for generatecontent') ||
+    (low.includes('does not exist') && low.includes('model')) ||
+    /\b404\b/.test(low)
+  ) {
+    return { kind: 'model_error', cooldownSeconds: 0, message: rawMsg };
   }
 
   if (
@@ -110,6 +121,10 @@ export interface GenerateTextOptions {
   temperature?: number;
   timeoutMs?: number;
   maxTransientRounds?: number;
+  maxTransientKeysPerProvider?: number;
+  maxOutputTokens?: number;
+  disableThinking?: boolean;
+  task?: AiTaskKind;
 }
 
 export type KeyExecutorFn = (params: {
@@ -120,22 +135,47 @@ export type KeyExecutorFn = (params: {
 }) => Promise<string>;
 
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const geminiClientsByKey = new Map<string, GoogleGenAI>();
+
+function getGeminiClient(apiKey: string): GoogleGenAI {
+  let client = geminiClientsByKey.get(apiKey);
+  if (client) return client;
+  if (geminiClientsByKey.size >= 32) {
+    const oldest = geminiClientsByKey.keys().next().value;
+    if (oldest) geminiClientsByKey.delete(oldest);
+  }
+  client = new GoogleGenAI({ apiKey });
+  geminiClientsByKey.set(apiKey, client);
+  return client;
+}
 
 const defaultGeminiExecutor: KeyExecutorFn = async ({
   apiKey,
   model,
   options,
 }) => {
-  const client = new GoogleGenAI({ apiKey });
+  const client = getGeminiClient(apiKey);
+  const config: GenerateContentConfig = {
+    systemInstruction: options.systemInstruction,
+    temperature: options.temperature ?? 0.35,
+    responseMimeType: options.responseMimeType ?? 'text/plain',
+    abortSignal: AbortSignal.timeout(options.timeoutMs ?? 120000),
+  };
+  if (options.maxOutputTokens) {
+    config.maxOutputTokens = options.maxOutputTokens;
+  }
+  if (options.disableThinking) {
+    if (/^gemini-2\.5-flash/i.test(model)) {
+      config.thinkingConfig = { thinkingBudget: 0 };
+    } else if (/^gemini-2\.5-pro/i.test(model)) {
+      config.thinkingConfig = { thinkingBudget: 128 };
+    }
+  }
+
   const response = await client.models.generateContent({
     model,
     contents: options.prompt,
-    config: {
-      systemInstruction: options.systemInstruction,
-      temperature: options.temperature ?? 0.35,
-      responseMimeType: options.responseMimeType ?? 'text/plain',
-      abortSignal: AbortSignal.timeout(options.timeoutMs ?? 120000),
-    },
+    config,
   });
 
   const text = (response.text || '').trim();
@@ -158,6 +198,9 @@ const defaultGroqExecutor: KeyExecutorFn = async ({
       { role: 'user', content: options.prompt },
     ],
   };
+  if (options.maxOutputTokens) {
+    body.max_tokens = options.maxOutputTokens;
+  }
   if (options.responseMimeType === 'application/json') {
     body.response_format = { type: 'json_object' };
   }
@@ -217,7 +260,7 @@ export function setGroqExecutorForTest(fn: KeyExecutorFn | null): void {
 export async function validateAiApiKey(
   provider: AiProvider,
   rawApiKey: string,
-  groqModelOverride?: string
+  modelOverride?: string
 ): Promise<{
   status: 'active' | 'rate_limited';
   warning?: string;
@@ -230,8 +273,9 @@ export async function validateAiApiKey(
   }
 
   try {
+    const settings = modelOverride ? null : await getAiModelSettings();
     if (provider === 'groq') {
-      const model = groqModelOverride || (await getSelectedGroqModel());
+      const model = modelOverride || settings!.groqModel;
       await activeGroqExecutor({
         provider: 'groq',
         apiKey: key,
@@ -240,19 +284,25 @@ export async function validateAiApiKey(
           systemInstruction: 'Reply with OK.',
           prompt: 'Respond with OK.',
           temperature: 0,
-          timeoutMs: 20000,
+          maxOutputTokens: 8,
+          timeoutMs: 15000,
         },
       });
     } else {
-      const client = new GoogleGenAI({ apiKey: key });
+      const model = modelOverride || settings!.geminiModel;
+      const client = getGeminiClient(key);
+      const config: GenerateContentConfig = {
+        maxOutputTokens: 4,
+        temperature: 0,
+        abortSignal: AbortSignal.timeout(15000),
+      };
+      if (/^gemini-2\.5-flash/i.test(model)) {
+        config.thinkingConfig = { thinkingBudget: 0 };
+      }
       await client.models.generateContent({
-        model: env.geminiModel,
+        model,
         contents: 'Respond with OK.',
-        config: {
-          maxOutputTokens: 4,
-          temperature: 0,
-          abortSignal: AbortSignal.timeout(20000),
-        },
+        config,
       });
     }
     return { status: 'active' };
@@ -300,8 +350,10 @@ async function tryProviderPool(
     await selectCandidateKeysByProvider(provider, exhaustedInRequest);
 
   let sawTransient = false;
+  let transientCount = 0;
   let lastErrorMessage: string | null = null;
   let lastRetryable = false;
+  const maxTransientAttempts = options.maxTransientKeysPerProvider ?? candidates.length;
 
   for (const candidate of candidates) {
     try {
@@ -349,9 +401,20 @@ async function tryProviderPool(
         continue;
       }
 
+      if (classified.kind === 'model_error') {
+        // Model-level error (e.g. 404 model not found) applies to all keys on this provider;
+        // break immediately so we fall back without burning latency across remaining keys.
+        lastRetryable = false;
+        break;
+      }
+
       if (classified.kind === 'transient') {
         sawTransient = true;
+        transientCount += 1;
         lastRetryable = true;
+        if (transientCount >= maxTransientAttempts) {
+          break;
+        }
         continue;
       }
 
@@ -378,65 +441,65 @@ export async function generateWithAiResult(
   let lastErrorMessage = 'No Gemini or Groq API keys are configured.';
   let lastRetryable = false;
 
-  const exhaustedGemini = new Set<string>();
-  const exhaustedGroq = new Set<string>();
+  const exhaustedByProvider: Record<AiProvider, Set<string>> = {
+    gemini: new Set<string>(),
+    groq: new Set<string>(),
+  };
 
   while (transientRound <= maxTransientRounds) {
-    const groqModel = await getSelectedGroqModel();
+    const settings = await getAiModelSettings();
+    const task = options.task ?? 'generation';
+    const primary = task === 'chat' ? settings.chat : settings.generation;
+    const fallback =
+      primary.provider === 'gemini'
+        ? { provider: 'groq' as const, model: settings.groqModel }
+        : { provider: 'gemini' as const, model: settings.geminiModel };
 
-    // 1. Try Gemini pool first (rotating through all available Gemini keys)
-    const geminiAttempt = await tryProviderPool(
-      'gemini',
-      env.geminiModel,
-      activeGeminiExecutor,
-      options,
-      exhaustedGemini
-    );
-    if (geminiAttempt.text !== undefined) {
-      return {
-        text: geminiAttempt.text,
-        provider: 'gemini',
-        model: env.geminiModel,
-      };
-    }
-    if (geminiAttempt.lastErrorMessage) {
-      lastErrorMessage = geminiAttempt.lastErrorMessage;
-      lastRetryable = geminiAttempt.lastRetryable;
-    }
+    const plan =
+      primary.provider === fallback.provider ? [primary] : [primary, fallback];
 
-    // 2. Fallback to Groq pool when Gemini keys are exhausted/unavailable/failing
-    const groqAttempt = await tryProviderPool(
-      'groq',
-      groqModel,
-      activeGroqExecutor,
-      options,
-      exhaustedGroq
-    );
-    if (groqAttempt.text !== undefined) {
-      return {
-        text: groqAttempt.text,
-        provider: 'groq',
-        model: groqModel,
-      };
-    }
-    if (groqAttempt.lastErrorMessage) {
-      lastErrorMessage = groqAttempt.lastErrorMessage;
-      lastRetryable = groqAttempt.lastRetryable;
-    }
+    let sawAnyTransient = false;
+    let hadAnyCandidates = false;
+    const cooldownCandidates: string[] = [];
 
-    const sawAnyTransient =
-      geminiAttempt.sawTransient || groqAttempt.sawTransient;
+    for (const target of plan) {
+      const executor =
+        target.provider === 'groq' ? activeGroqExecutor : activeGeminiExecutor;
+      const attempt = await tryProviderPool(
+        target.provider,
+        target.model,
+        executor,
+        options,
+        exhaustedByProvider[target.provider]
+      );
+
+      if (attempt.text !== undefined) {
+        return {
+          text: attempt.text,
+          provider: target.provider,
+          model: target.model,
+        };
+      }
+      if (attempt.lastErrorMessage) {
+        lastErrorMessage = attempt.lastErrorMessage;
+        lastRetryable = attempt.lastRetryable;
+      }
+      if (attempt.sawTransient) sawAnyTransient = true;
+      if (attempt.hadCandidates) hadAnyCandidates = true;
+      if (attempt.earliestCooldownIso) {
+        cooldownCandidates.push(attempt.earliestCooldownIso);
+      }
+    }
 
     // Wait briefly if neither provider had active keys and an early cooldown ends within 8s
-    if (!geminiAttempt.hadCandidates && !groqAttempt.hadCandidates) {
-      const soonestIso = [
-        geminiAttempt.earliestCooldownIso,
-        groqAttempt.earliestCooldownIso,
-      ]
-        .filter((v): v is string => Boolean(v))
-        .sort()[0];
+    if (!hadAnyCandidates) {
+      const soonestIso = cooldownCandidates.sort()[0];
 
-      if (soonestIso && exhaustedGemini.size === 0 && exhaustedGroq.size === 0) {
+      if (
+        soonestIso &&
+        exhaustedByProvider.gemini.size === 0 &&
+        exhaustedByProvider.groq.size === 0
+      ) {
         const waitMs = Date.parse(soonestIso) - Date.now();
         if (waitMs > 0 && waitMs <= 8000) {
           await sleep(waitMs + 250);
@@ -477,11 +540,11 @@ export interface ChatTurn {
   content: string;
 }
 
-export async function chatWithGemini(params: {
+export async function chatWithAi(params: {
   message: string;
   history?: ChatTurn[];
   courseContext?: string;
-}): Promise<string> {
+}): Promise<{ reply: string; provider: AiProvider; model: string }> {
   const systemInstruction = [
     'You are the concise, helpful AI Course Assistant inside the Course-to-Telegram workspace.',
     'Help the user with course outline structuring, study duration planning, topic mapping to Telegram forum thread IDs, and clarifying concepts from their uploaded course.',
@@ -492,7 +555,7 @@ export async function chatWithGemini(params: {
     .join('\n');
 
   const historyText = (params.history || [])
-    .slice(-10)
+    .slice(-8)
     .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
     .join('\n\n');
 
@@ -500,13 +563,33 @@ export async function chatWithGemini(params: {
     ? `${historyText}\n\nUser: ${params.message.trim()}`
     : params.message.trim();
 
-  return generateWithGemini({
+  const result = await generateWithAiResult({
+    task: 'chat',
     systemInstruction,
     prompt,
     responseMimeType: 'text/plain',
     temperature: 0.4,
-    timeoutMs: 60000,
+    maxOutputTokens: 2048,
+    disableThinking: true,
+    timeoutMs: 25000,
+    maxTransientRounds: 0,
+    maxTransientKeysPerProvider: 2,
   });
+
+  return {
+    reply: result.text,
+    provider: result.provider,
+    model: result.model,
+  };
+}
+
+export async function chatWithGemini(params: {
+  message: string;
+  history?: ChatTurn[];
+  courseContext?: string;
+}): Promise<string> {
+  const res = await chatWithAi(params);
+  return res.reply;
 }
 
 export function extractJsonFromModelText<T>(raw: string): T {
