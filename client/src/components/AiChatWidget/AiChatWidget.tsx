@@ -41,6 +41,18 @@ export function AiChatWidget({
   const [isPinned, setIsPinned] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+
+  useEffect(() => {
+    function onToggleChat() {
+      setIsOpen((prev) => {
+        const next = !prev;
+        setIsPinned(next);
+        return next;
+      });
+    }
+    window.addEventListener('ctg:toggle-chat', onToggleChat);
+    return () => window.removeEventListener('ctg:toggle-chat', onToggleChat);
+  }, []);
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [isSavingModel, setIsSavingModel] = useState(false);

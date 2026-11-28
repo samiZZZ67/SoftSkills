@@ -105,6 +105,7 @@
   /* Layout */
   --topbar-height: 54px;
   --sidebar-width: 304px;
+  --sidebar-rail-width: 56px;
   --main-max-width: 1100px;
 
   /* Motion */

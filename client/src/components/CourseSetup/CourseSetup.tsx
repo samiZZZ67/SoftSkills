@@ -268,7 +268,7 @@ export function CourseSetup({
   const isLocked = course.status === 'generating';
 
   return (
-    <form className="panel-stack" onSubmit={handleSave}>
+    <form id="course-setup-form" className="panel-stack" onSubmit={handleSave}>
       <CourseScheduleCard
         course={course}
         name={name}

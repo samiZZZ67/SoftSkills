@@ -1,4 +1,4 @@
-import { FileText, Upload, X } from 'lucide-react';
+import { FileText, Pin, PinOff, Upload } from 'lucide-react';
 import type { Course } from '../../types/course';
 import { CourseStatusBadge } from '../StatusBadge/StatusBadge';
 
@@ -8,6 +8,11 @@ interface CourseSidebarProps {
   isLoading: boolean;
   onSelectCourse: (courseId: string) => void;
   onOpenUpload: () => void;
+  isPinned?: boolean;
+  isExpanded?: boolean;
+  onTogglePin?: () => void;
+  onMouseEnterSidebar?: () => void;
+  onMouseLeaveSidebar?: () => void;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
@@ -18,6 +23,11 @@ export function CourseSidebar({
   isLoading,
   onSelectCourse,
   onOpenUpload,
+  isPinned = false,
+  isExpanded = true,
+  onTogglePin,
+  onMouseEnterSidebar,
+  onMouseLeaveSidebar,
   mobileOpen = false,
   onCloseMobile,
 }: CourseSidebarProps) {
@@ -25,6 +35,15 @@ export function CourseSidebar({
     onSelectCourse(courseId);
     onCloseMobile?.();
   }
+
+  const showFull = isPinned || isExpanded || mobileOpen;
+  const sidebarClass = [
+    'sidebar',
+    isPinned ? 'sidebar--pinned' : showFull ? 'sidebar--floating' : 'sidebar--collapsed',
+    mobileOpen ? 'sidebar--open' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <>
@@ -38,30 +57,37 @@ export function CourseSidebar({
 
       <aside
         id="course-sidebar"
-        className={`sidebar ${mobileOpen ? 'sidebar--open' : ''}`}
+        className={sidebarClass}
         aria-label="Courses"
+        onMouseEnter={onMouseEnterSidebar}
+        onMouseLeave={onMouseLeaveSidebar}
       >
         <div className="sidebar-header">
-          <h2 className="sidebar-label">Courses</h2>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {showFull && <h2 className="sidebar-label">Courses</h2>}
+          <div className="sidebar-header-actions">
             <button
               type="button"
               className="btn btn-secondary btn-sm btn-icon"
               onClick={onOpenUpload}
               aria-label="Upload course"
-              title="Upload course (.pdf / .md)"
+              title="Upload course (U)"
             >
               <Upload size={15} aria-hidden="true" />
             </button>
-            {onCloseMobile && (
+            {showFull && onTogglePin && (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm btn-icon sidebar-close-btn"
-                onClick={onCloseMobile}
-                aria-label="Close courses"
-                title="Close"
+                className={`btn btn-sm btn-icon ${isPinned ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={onTogglePin}
+                aria-pressed={isPinned}
+                aria-label={isPinned ? 'Unpin sidebar' : 'Pin sidebar open'}
+                title={isPinned ? 'Unpin sidebar (B)' : 'Pin sidebar (B)'}
               >
-                <X size={16} aria-hidden="true" />
+                {isPinned ? (
+                  <PinOff size={15} aria-hidden="true" />
+                ) : (
+                  <Pin size={15} aria-hidden="true" />
+                )}
               </button>
             )}
           </div>
@@ -69,31 +95,76 @@ export function CourseSidebar({
 
         <div className="sidebar-list">
           {isLoading ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} aria-label="Loading courses">
-              {[0, 1, 2].map((item) => (
-                <div key={item} className="course-card" aria-hidden="true">
-                  <div className="skeleton-block" style={{ height: '18px', width: '78%' }} />
-                  <div className="skeleton-block" style={{ height: '14px', width: '52%' }} />
-                  <div className="skeleton-block" style={{ height: '6px', width: '100%' }} />
-                </div>
-              ))}
-            </div>
-          ) : courses.length === 0 ? (
-            <div className="empty-state" style={{ padding: '2rem 1rem' }}>
-              <div className="empty-state-icon" aria-hidden="true">
-                <FileText size={20} />
+            showFull ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} aria-label="Loading courses">
+                {[0, 1, 2].map((item) => (
+                  <div key={item} className="course-card" aria-hidden="true">
+                    <div className="skeleton-block" style={{ height: '18px', width: '78%' }} />
+                    <div className="skeleton-block" style={{ height: '14px', width: '52%' }} />
+                    <div className="skeleton-block" style={{ height: '6px', width: '100%' }} />
+                  </div>
+                ))}
               </div>
-              <p className="empty-state-title">No courses</p>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm btn-icon"
-                onClick={onOpenUpload}
-                aria-label="Upload course"
-                title="Upload course"
-              >
-                <Upload size={15} aria-hidden="true" />
-              </button>
-            </div>
+            ) : (
+              [0, 1, 2].map((item) => (
+                <div
+                  key={item}
+                  className="skeleton-block"
+                  style={{ width: '38px', height: '38px' }}
+                  aria-hidden="true"
+                />
+              ))
+            )
+          ) : courses.length === 0 ? (
+            showFull ? (
+              <div className="empty-state" style={{ padding: '2rem 1rem' }}>
+                <div className="empty-state-icon" aria-hidden="true">
+                  <FileText size={20} />
+                </div>
+                <p className="empty-state-title">No courses</p>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm btn-icon"
+                  onClick={onOpenUpload}
+                  aria-label="Upload course"
+                  title="Upload course (U)"
+                >
+                  <Upload size={15} aria-hidden="true" />
+                </button>
+              </div>
+            ) : null
+          ) : !showFull ? (
+            courses.map((course, idx) => {
+              const isSelected = course.id === selectedCourseId;
+              const progressPct = Math.min(
+                100,
+                Math.max(0, Math.round(course.reading_progress || 0))
+              );
+              const dotClass =
+                course.status === 'active'
+                  ? 'sidebar-rail-dot--active'
+                  : course.status === 'paused'
+                    ? 'sidebar-rail-dot--paused'
+                    : course.status === 'error'
+                      ? 'sidebar-rail-dot--error'
+                      : '';
+              const labelChar = (course.name.trim()[0] || String(idx + 1)).toUpperCase();
+
+              return (
+                <button
+                  key={course.id}
+                  type="button"
+                  onClick={() => handlePickCourse(course.id)}
+                  aria-current={isSelected ? 'true' : undefined}
+                  aria-label={`${course.name} (${progressPct}% read)`}
+                  title={`${course.name} · ${progressPct}%`}
+                  className={`sidebar-rail-btn ${isSelected ? 'sidebar-rail-btn--active' : ''}`}
+                >
+                  <span>{labelChar}</span>
+                  <span className={`sidebar-rail-dot ${dotClass}`} aria-hidden="true" />
+                </button>
+              );
+            })
           ) : (
             courses.map((course) => {
               const isSelected = course.id === selectedCourseId;

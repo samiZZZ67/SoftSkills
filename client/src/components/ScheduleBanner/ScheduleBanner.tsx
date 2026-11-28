@@ -125,6 +125,20 @@ export function ScheduleBanner({
     course.next_due_day ? String(course.next_due_day) : ''
   );
 
+  useEffect(() => {
+    function onScheduleHotkey() {
+      if (
+        course.status !== 'completed' &&
+        course.status !== 'generating' &&
+        pendingAction === null
+      ) {
+        setIsEditingSchedule((v) => !v);
+      }
+    }
+    window.addEventListener('ctg:toggle-schedule', onScheduleHotkey);
+    return () => window.removeEventListener('ctg:toggle-schedule', onScheduleHotkey);
+  }, [course.status, pendingAction]);
+
   const dueNotifiedForRef = useRef<string | null>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
   const deleteDialogRef = useRef<HTMLDivElement>(null);

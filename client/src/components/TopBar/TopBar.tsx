@@ -1,4 +1,4 @@
-import { BookOpenCheck, KeyRound, Menu, Moon, Sun } from 'lucide-react';
+import { BookOpenCheck, Keyboard, KeyRound, Menu, Moon, Sun } from 'lucide-react';
 import type { ThemeMode } from '../../hooks/useTheme';
 import type { HealthStatus } from '../../types/course';
 
@@ -8,6 +8,10 @@ interface TopBarProps {
   theme?: ThemeMode;
   onToggleTheme?: () => void;
   onOpenMobileSidebar?: () => void;
+  onHamburgerMouseEnter?: () => void;
+  onHamburgerMouseLeave?: () => void;
+  isSidebarExpanded?: boolean;
+  onOpenShortcuts?: () => void;
 }
 
 export function TopBar({
@@ -16,6 +20,10 @@ export function TopBar({
   theme = 'light',
   onToggleTheme,
   onOpenMobileSidebar,
+  onHamburgerMouseEnter,
+  onHamburgerMouseLeave,
+  isSidebarExpanded = false,
+  onOpenShortcuts,
 }: TopBarProps) {
   const providerList = health
     ? [
@@ -33,10 +41,14 @@ export function TopBar({
         {onOpenMobileSidebar && (
           <button
             type="button"
-            className="btn btn-secondary btn-icon sidebar-close-btn"
+            className="btn btn-secondary btn-icon"
             onClick={onOpenMobileSidebar}
-            aria-label="Open courses"
-            title="Open courses"
+            onMouseEnter={onHamburgerMouseEnter}
+            onMouseLeave={onHamburgerMouseLeave}
+            aria-label="Toggle courses sidebar"
+            aria-expanded={isSidebarExpanded}
+            aria-controls="course-sidebar"
+            title="Hover to expand · Click to pin (B)"
           >
             <Menu size={18} aria-hidden="true" />
           </button>
@@ -67,13 +79,25 @@ export function TopBar({
           </span>
         )}
 
+        {onOpenShortcuts && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onOpenShortcuts}
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+          >
+            <Keyboard size={16} aria-hidden="true" />
+          </button>
+        )}
+
         {onToggleTheme && (
           <button
             type="button"
             className="btn btn-secondary btn-icon"
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+            title={theme === 'dark' ? 'Light theme (D)' : 'Dark theme (D)'}
             aria-pressed={theme === 'dark'}
           >
             {theme === 'dark' ? (
@@ -91,8 +115,8 @@ export function TopBar({
           aria-label="Models & API Keys"
           title={
             health?.chatSetting && health?.generationSetting
-              ? `Models & Keys · Chat: ${health.chatSetting.model} · Gen: ${health.generationSetting.model}`
-              : 'Models & API Keys'
+              ? `Models & Keys (M) · Chat: ${health.chatSetting.model} · Gen: ${health.generationSetting.model}`
+              : 'Models & API Keys (M)'
           }
         >
           <KeyRound size={16} aria-hidden="true" />

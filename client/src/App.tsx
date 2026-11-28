@@ -21,6 +21,7 @@ import { CourseSidebar } from './components/CourseSidebar/CourseSidebar';
 import { CourseUploadModal } from './components/CourseUploadModal/CourseUploadModal';
 import { DeliveryHistory } from './components/DeliveryHistory/DeliveryHistory';
 import { GeminiKeysModal } from './components/GeminiKeysModal/GeminiKeysModal';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal/KeyboardShortcutsModal';
 import { LessonPreviewModal } from './components/LessonPreviewModal/LessonPreviewModal';
 import { LessonWorkspace } from './components/LessonWorkspace/LessonWorkspace';
 import { PdfPreviewPanel } from './components/PdfPreviewPanel/PdfPreviewPanel';
@@ -38,6 +39,23 @@ import {
 type WorkspaceTab = 'setup' | 'lessons' | 'hours' | 'history';
 
 const WORKSPACE_TABS: WorkspaceTab[] = ['setup', 'lessons', 'hours', 'history'];
+const SIDEBAR_PIN_KEY = 'course-telegram-sidebar-pinned';
+
+function readPinnedSidebarPref(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_PIN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable) return true;
+  return false;
+}
 
 export function App() {
   const ws = useCourseWorkspace();
@@ -45,10 +63,17 @@ export function App() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('setup');
   const [isPdfOpen, setIsPdfOpen] = useState(false);
+
+  const [isSidebarPinned, setIsSidebarPinned] = useState<boolean>(readPinnedSidebarPref);
+  const [isSidebarHovered, setIsSidebarHovered] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [isKeysOpen, setIsKeysOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [previewLesson, setPreviewLesson] = useState<Lesson | null>(null);
+
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabRefs = useRef<Record<WorkspaceTab, HTMLButtonElement | null>>({
     setup: null,
     lessons: null,
@@ -63,6 +88,12 @@ export function App() {
     setIsPdfOpen(false);
   }, [ws.selectedCourseId]);
 
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    };
+  }, []);
+
   const refreshHealth = useCallback(() => {
     void api
       .getHealth()
@@ -73,6 +104,48 @@ export function App() {
   useEffect(() => {
     refreshHealth();
   }, [refreshHealth]);
+
+  const handleSidebarHoverEnter = useCallback(() => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (!isSidebarPinned) {
+      setIsSidebarHovered(true);
+    }
+  }, [isSidebarPinned]);
+
+  const handleSidebarHoverLeave = useCallback(() => {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    if (!isSidebarPinned) {
+      hoverTimerRef.current = setTimeout(() => {
+        setIsSidebarHovered(false);
+      }, 150);
+    }
+  }, [isSidebarPinned]);
+
+  const togglePinSidebar = useCallback(() => {
+    setIsSidebarPinned((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_PIN_KEY, String(next));
+      } catch {
+        // Ignore storage error
+      }
+      if (!next) {
+        setIsSidebarHovered(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleHamburgerClick = useCallback(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setMobileSidebarOpen((v) => !v);
+    } else {
+      togglePinSidebar();
+    }
+  }, [togglePinSidebar]);
 
   function activateTab(tab: WorkspaceTab, moveFocus: boolean = false) {
     setActiveTab(tab);
@@ -113,6 +186,172 @@ export function App() {
     });
   }
 
+  // Global keyboard shortcuts for primary workflow actions
+  useEffect(() => {
+    function handleGlobalKeyDown(e: KeyboardEvent) {
+      // Ctrl+S / Cmd+S saves Setup configuration from anywhere
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (!ws.selectedCourse) return;
+        e.preventDefault();
+        if (activeTab !== 'setup') {
+          setActiveTab('setup');
+          requestAnimationFrame(() => {
+            const form = document.getElementById('course-setup-form') as HTMLFormElement | null;
+            form?.requestSubmit();
+          });
+        } else {
+          const form = document.getElementById('course-setup-form') as HTMLFormElement | null;
+          form?.requestSubmit();
+        }
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === 'Escape') {
+        setIsSidebarHovered(false);
+        setMobileSidebarOpen(false);
+        return;
+      }
+
+      if (isEditableTarget(e.target)) return;
+
+      const hasDialogOpen =
+        isUploadOpen ||
+        isKeysOpen ||
+        Boolean(previewLesson) ||
+        Boolean(document.querySelector('[role="dialog"]'));
+
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        if (isUploadOpen || isKeysOpen || previewLesson) return;
+        e.preventDefault();
+        setIsShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (hasDialogOpen) return;
+
+      const lower = e.key.toLowerCase();
+
+      if (lower === 'b' || e.key === '[') {
+        e.preventDefault();
+        if (window.innerWidth < 1024) {
+          setMobileSidebarOpen((v) => !v);
+        } else {
+          togglePinSidebar();
+        }
+        return;
+      }
+
+      if (e.key === '1') {
+        e.preventDefault();
+        setActiveTab('setup');
+        return;
+      }
+      if (e.key === '2') {
+        e.preventDefault();
+        setActiveTab('lessons');
+        return;
+      }
+      if (e.key === '3') {
+        e.preventDefault();
+        setActiveTab('hours');
+        return;
+      }
+      if (e.key === '4') {
+        e.preventDefault();
+        setActiveTab('history');
+        return;
+      }
+
+      if (lower === 'u') {
+        e.preventDefault();
+        setIsUploadOpen(true);
+        return;
+      }
+      if (lower === 'm') {
+        e.preventDefault();
+        setIsKeysOpen(true);
+        return;
+      }
+      if (lower === 'd') {
+        e.preventDefault();
+        toggleTheme();
+        return;
+      }
+      if (lower === 'a') {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('ctg:toggle-chat'));
+        return;
+      }
+
+      // Course-specific shortcuts
+      if (!ws.selectedCourse) return;
+
+      if (lower === 'p' && !e.shiftKey) {
+        if (hasPdfPreview) {
+          e.preventDefault();
+          setIsPdfOpen((v) => !v);
+        }
+        return;
+      }
+
+      if (e.shiftKey && lower === 'p') {
+        e.preventDefault();
+        if (ws.selectedCourse.status === 'active') {
+          void ws.pauseCourse();
+        } else if (ws.selectedCourse.status === 'paused') {
+          void ws.resumeCourse();
+        }
+        return;
+      }
+
+      if (e.shiftKey && lower === 's') {
+        e.preventDefault();
+        const st = ws.selectedCourse.status;
+        if (st === 'draft' || st === 'ready' || st === 'error') {
+          void ws.startCourse(false, false);
+        } else if (
+          (st === 'active' || st === 'paused') &&
+          ws.selectedCourse.next_due_day !== null
+        ) {
+          void ws.sendDueDayNow(ws.selectedCourse.next_due_day);
+        }
+        return;
+      }
+
+      if (lower === 'o') {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('ctg:toggle-schedule'));
+        return;
+      }
+
+      if (lower === 'j' || lower === 'k') {
+        if (ws.courses.length <= 1) return;
+        e.preventDefault();
+        const idx = ws.courses.findIndex((c) => c.id === ws.selectedCourseId);
+        const nextIdx =
+          lower === 'j'
+            ? (idx + 1) % ws.courses.length
+            : (idx - 1 + ws.courses.length) % ws.courses.length;
+        ws.selectCourse(ws.courses[nextIdx].id);
+      }
+    }
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [
+    activeTab,
+    hasPdfPreview,
+    isKeysOpen,
+    isShortcutsOpen,
+    isUploadOpen,
+    previewLesson,
+    togglePinSidebar,
+    toggleTheme,
+    ws,
+  ]);
+
   const deliveredCount = ws.lessons.filter(
     (l) => l.status === 'delivered'
   ).length;
@@ -131,7 +370,11 @@ export function App() {
         onOpenKeysModal={() => setIsKeysOpen(true)}
         theme={theme}
         onToggleTheme={toggleTheme}
-        onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+        onOpenMobileSidebar={handleHamburgerClick}
+        onHamburgerMouseEnter={handleSidebarHoverEnter}
+        onHamburgerMouseLeave={handleSidebarHoverLeave}
+        isSidebarExpanded={isSidebarPinned || isSidebarHovered || mobileSidebarOpen}
+        onOpenShortcuts={() => setIsShortcutsOpen(true)}
       />
 
       {/* Tablet / mobile course switcher bar */}
@@ -164,19 +407,24 @@ export function App() {
           className="btn btn-secondary btn-sm btn-icon"
           onClick={() => setIsUploadOpen(true)}
           aria-label="Upload course"
-          title="Upload course"
+          title="Upload course (U)"
         >
           <Upload size={15} aria-hidden="true" />
         </button>
       </div>
 
-      <div className="workspace">
+      <div className={`workspace ${isSidebarPinned ? 'workspace--pinned' : ''}`}>
         <CourseSidebar
           courses={ws.courses}
           selectedCourseId={ws.selectedCourseId}
           isLoading={ws.isLoadingCourses}
           onSelectCourse={ws.selectCourse}
           onOpenUpload={() => setIsUploadOpen(true)}
+          isPinned={isSidebarPinned}
+          isExpanded={isSidebarHovered}
+          onTogglePin={togglePinSidebar}
+          onMouseEnterSidebar={handleSidebarHoverEnter}
+          onMouseLeaveSidebar={handleSidebarHoverLeave}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />
@@ -208,7 +456,7 @@ export function App() {
                   className="btn btn-primary btn-icon"
                   onClick={() => setIsUploadOpen(true)}
                   aria-label="Upload course"
-                  title="Upload PDF or Markdown course"
+                  title="Upload course (U)"
                 >
                   <Upload size={17} aria-hidden="true" />
                 </button>
@@ -247,6 +495,7 @@ export function App() {
                       className="pdf-bar-trigger"
                       aria-expanded={isPdfOpen}
                       aria-controls="pdf-preview-body"
+                      title="Toggle PDF Preview (P)"
                       onClick={() => setIsPdfOpen((v) => !v)}
                     >
                       <div className="pdf-bar-left">
@@ -309,6 +558,7 @@ export function App() {
                     tabIndex={activeTab === 'setup' ? 0 : -1}
                     aria-selected={activeTab === 'setup'}
                     aria-controls="panel-setup"
+                    title="Setup (1)"
                     className={`tab-btn ${activeTab === 'setup' ? 'tab-btn--active' : ''}`}
                     onClick={() => activateTab('setup')}
                     onKeyDown={(e) => handleTabKeyDown(e, 'setup')}
@@ -327,6 +577,7 @@ export function App() {
                     tabIndex={activeTab === 'lessons' ? 0 : -1}
                     aria-selected={activeTab === 'lessons'}
                     aria-controls="panel-lessons"
+                    title="Lessons (2)"
                     className={`tab-btn ${activeTab === 'lessons' ? 'tab-btn--active' : ''}`}
                     onClick={() => activateTab('lessons')}
                     onKeyDown={(e) => handleTabKeyDown(e, 'lessons')}
@@ -346,6 +597,7 @@ export function App() {
                     tabIndex={activeTab === 'hours' ? 0 : -1}
                     aria-selected={activeTab === 'hours'}
                     aria-controls="panel-hours"
+                    title="Reading Time (3)"
                     className={`tab-btn ${activeTab === 'hours' ? 'tab-btn--active' : ''}`}
                     onClick={() => activateTab('hours')}
                     onKeyDown={(e) => handleTabKeyDown(e, 'hours')}
@@ -369,6 +621,7 @@ export function App() {
                     tabIndex={activeTab === 'history' ? 0 : -1}
                     aria-selected={activeTab === 'history'}
                     aria-controls="panel-history"
+                    title="History (4)"
                     className={`tab-btn ${activeTab === 'history' ? 'tab-btn--active' : ''}`}
                     onClick={() => activateTab('history')}
                     onKeyDown={(e) => handleTabKeyDown(e, 'history')}
@@ -471,6 +724,11 @@ export function App() {
         isOpen={isKeysOpen}
         onClose={() => setIsKeysOpen(false)}
         onKeysChanged={refreshHealth}
+      />
+
+      <KeyboardShortcutsModal
+        isOpen={isShortcutsOpen}
+        onClose={() => setIsShortcutsOpen(false)}
       />
 
       <LessonPreviewModal
