@@ -45,7 +45,12 @@ export function useTheme() {
     } else {
       root.removeAttribute('data-theme');
     }
-  }, [explicitTheme]);
+
+    const themeColor = resolvedTheme === 'dark' ? '#13161B' : '#F5F6F8';
+    document
+      .querySelectorAll('meta[name="theme-color"]')
+      .forEach((meta) => meta.setAttribute('content', themeColor));
+  }, [explicitTheme, resolvedTheme]);
 
   const toggleTheme = useCallback(() => {
     setExplicitTheme((prev) => {

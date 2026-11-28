@@ -21,6 +21,7 @@ import { CourseSidebar } from './components/CourseSidebar/CourseSidebar';
 import { CourseUploadModal } from './components/CourseUploadModal/CourseUploadModal';
 import { DeliveryHistory } from './components/DeliveryHistory/DeliveryHistory';
 import { GeminiKeysModal } from './components/GeminiKeysModal/GeminiKeysModal';
+import { InstallAppModal } from './components/InstallAppModal/InstallAppModal';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal/KeyboardShortcutsModal';
 import { LessonPreviewModal } from './components/LessonPreviewModal/LessonPreviewModal';
 import { LessonWorkspace } from './components/LessonWorkspace/LessonWorkspace';
@@ -29,6 +30,7 @@ import { ReadingTimePanel } from './components/ReadingTimePanel/ReadingTimePanel
 import { ScheduleBanner } from './components/ScheduleBanner/ScheduleBanner';
 import { TopBar } from './components/TopBar/TopBar';
 import { useCourseWorkspace } from './hooks/useCourseWorkspace';
+import { usePwaInstall } from './hooks/usePwaInstall';
 import { useTheme } from './hooks/useTheme';
 import type { HealthStatus, Lesson } from './types/course';
 import {
@@ -60,6 +62,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function App() {
   const ws = useCourseWorkspace();
   const { theme, toggleTheme } = useTheme();
+  const pwa = usePwaInstall();
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('setup');
   const [isPdfOpen, setIsPdfOpen] = useState(false);
@@ -219,6 +222,7 @@ export function App() {
       const hasDialogOpen =
         isUploadOpen ||
         isKeysOpen ||
+        pwa.showManualHelp ||
         Boolean(previewLesson) ||
         Boolean(document.querySelector('[role="dialog"]'));
 
@@ -347,6 +351,7 @@ export function App() {
     isShortcutsOpen,
     isUploadOpen,
     previewLesson,
+    pwa.showManualHelp,
     togglePinSidebar,
     toggleTheme,
     ws,
@@ -375,6 +380,8 @@ export function App() {
         onHamburgerMouseLeave={handleSidebarHoverLeave}
         isSidebarExpanded={isSidebarPinned || isSidebarHovered || mobileSidebarOpen}
         onOpenShortcuts={() => setIsShortcutsOpen(true)}
+        isPwaInstalled={pwa.isInstalled}
+        onInstallPwa={() => void pwa.triggerInstall()}
       />
 
       {/* Tablet / mobile course switcher bar */}
@@ -729,6 +736,12 @@ export function App() {
       <KeyboardShortcutsModal
         isOpen={isShortcutsOpen}
         onClose={() => setIsShortcutsOpen(false)}
+      />
+
+      <InstallAppModal
+        isOpen={pwa.showManualHelp}
+        guide={pwa.guide}
+        onClose={pwa.closeManualHelp}
       />
 
       <LessonPreviewModal

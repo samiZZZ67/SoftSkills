@@ -1,4 +1,4 @@
-import { BookOpenCheck, Keyboard, KeyRound, Menu, Moon, Sun } from 'lucide-react';
+import { BookOpenCheck, Keyboard, KeyRound, Menu, MonitorDown, Moon, Sun } from 'lucide-react';
 import type { ThemeMode } from '../../hooks/useTheme';
 import type { HealthStatus } from '../../types/course';
 
@@ -12,6 +12,8 @@ interface TopBarProps {
   onHamburgerMouseLeave?: () => void;
   isSidebarExpanded?: boolean;
   onOpenShortcuts?: () => void;
+  isPwaInstalled?: boolean;
+  onInstallPwa?: () => void;
 }
 
 export function TopBar({
@@ -24,6 +26,8 @@ export function TopBar({
   onHamburgerMouseLeave,
   isSidebarExpanded = false,
   onOpenShortcuts,
+  isPwaInstalled = false,
+  onInstallPwa,
 }: TopBarProps) {
   const providerList = health
     ? [
@@ -77,6 +81,18 @@ export function TopBar({
             />
             <span>{providerSummary}</span>
           </span>
+        )}
+
+        {!isPwaInstalled && onInstallPwa && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onInstallPwa}
+            aria-label="Install app"
+            title="Install app"
+          >
+            <MonitorDown size={16} aria-hidden="true" />
+          </button>
         )}
 
         {onOpenShortcuts && (

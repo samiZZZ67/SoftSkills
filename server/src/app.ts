@@ -189,7 +189,21 @@ export function createApp(): express.Express {
   // Optional static client serving only when explicitly enabled for single-process local runs
   const clientDist = path.join(env.rootDir, 'client', 'dist');
   if (process.env.SERVE_STATIC_CLIENT === 'true' && fs.existsSync(clientDist)) {
-    app.use(express.static(clientDist));
+    app.use(
+      express.static(clientDist, {
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (base === 'sw.js') {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (base.endsWith('.webmanifest')) {
+            res.setHeader(
+              'Content-Type',
+              'application/manifest+json; charset=utf-8'
+            );
+          }
+        },
+      })
+    );
     app.get('/{*splat}', (req, res, next) => {
       if (req.path.startsWith('/api/') || req.path === '/health') {
         next();
