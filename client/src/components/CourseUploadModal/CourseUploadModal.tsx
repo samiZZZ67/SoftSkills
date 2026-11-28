@@ -150,13 +150,13 @@ export function CourseUploadModal({
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
                   <FileText size={18} aria-hidden="true" />
                   <span style={{ fontWeight: 500 }}>{file.name}</span>
-                  <span className="mono" style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+                  <span className="tabular" style={{ color: 'var(--text-2)', fontSize: '13px' }}>
                     ({Math.max(1, Math.round(file.size / 1024))} KB)
                   </span>
                 </div>
               ) : (
                 <>
-                  <Upload size={22} aria-hidden="true" style={{ color: 'var(--accent-primary)' }} />
+                  <Upload size={22} aria-hidden="true" style={{ color: 'var(--accent)' }} />
                   <p style={{ margin: '0.5rem 0 0', fontWeight: 500 }}>
                     Click to browse or drag &amp; drop a PDF / .md file
                   </p>

@@ -344,10 +344,8 @@ export function LessonPreviewModal({
             }}
           >
             <span
-              className={`reading-status-pill mono ${
-                isTrackingActive
-                  ? 'reading-status-pill--active'
-                  : 'reading-status-pill--paused'
+              className={`status-chip mono ${
+                isTrackingActive ? 'status-chip--success' : 'status-chip--warning'
               }`}
               title={
                 isTrackingActive
@@ -356,9 +354,9 @@ export function LessonPreviewModal({
               }
             >
               {isTrackingActive ? (
-                <Clock size={11} aria-hidden="true" />
+                <Clock size={12} aria-hidden="true" />
               ) : (
-                <Pause size={11} aria-hidden="true" />
+                <Pause size={12} aria-hidden="true" />
               )}
               <span>
                 {isTrackingActive ? 'Tracking' : 'Paused'} ·{' '}
@@ -435,9 +433,9 @@ export function LessonPreviewModal({
               aria-busy="true"
               style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}
             >
-              <div className="skeleton" style={{ height: '24px', width: '55%' }} />
-              <div className="skeleton" style={{ height: '140px' }} />
-              <div className="skeleton" style={{ height: '90px' }} />
+              <div className="skeleton-block" style={{ height: '24px', width: '55%' }} />
+              <div className="skeleton-block" style={{ height: '140px' }} />
+              <div className="skeleton-block" style={{ height: '90px' }} />
             </div>
           ) : error ? (
             <div className="alert alert--error" role="alert">
@@ -517,7 +515,7 @@ export function LessonPreviewModal({
                 <span>Collapse</span>
               </button>
             )}
-            <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
               Close
             </button>
           </div>

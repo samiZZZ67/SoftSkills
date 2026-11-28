@@ -594,17 +594,23 @@ export function GeminiKeysModal({
           )}
 
           {isLoading ? (
-            <div className="skeleton" style={{ height: '72px' }} />
+            <div
+              className="skeleton-block"
+              style={{ height: '72px' }}
+              role="status"
+              aria-label="Loading saved keys"
+            />
           ) : filteredKeys.length === 0 ? (
             <div
               role="status"
               style={{
-                padding: '0.75rem',
+                padding: '16px',
                 border: '1px dashed var(--border-strong)',
-                borderRadius: 'var(--radius-md)',
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--surface-inset)',
                 textAlign: 'center',
-                color: 'var(--text-muted)',
-                fontSize: '0.8125rem',
+                color: 'var(--text-2)',
+                fontSize: 'var(--text-meta-size)',
               }}
             >
               No {providerTab === 'groq' ? 'Groq' : 'Gemini'} keys saved.

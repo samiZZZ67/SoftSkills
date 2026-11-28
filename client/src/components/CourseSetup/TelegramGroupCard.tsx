@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronRight, Loader2, ShieldCheck } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, ChevronDown, Copy, Loader2, ShieldCheck } from 'lucide-react';
 import type { CourseTopic } from '../../types/course';
 import { parseTelegramIdentifier } from '../../utils/telegramIdentifier';
 import { TopicMappingTable } from './TopicMappingTable';
@@ -32,82 +32,158 @@ export function TelegramGroupCard({
   onChangeTopics,
 }: TelegramGroupCardProps) {
   const [isOpen, setIsOpen] = useState(true);
+  const [copiedChatId, setCopiedChatId] = useState(false);
+
   const trimmed = telegramChatId.trim();
   const parsedGroup = trimmed ? parseTelegramIdentifier(trimmed) : null;
-  const mappedCount = topics.filter((t) => t.message_thread_id && t.message_thread_id > 1).length;
+  const mappedCount = topics.filter(
+    (t) => t.message_thread_id && t.message_thread_id > 1
+  ).length;
+  const allMapped = topics.length > 0 && mappedCount === topics.length;
+
+  useEffect(() => {
+    if (!copiedChatId) return;
+    const t = setTimeout(() => setCopiedChatId(false), 1800);
+    return () => clearTimeout(t);
+  }, [copiedChatId]);
+
+  async function handleCopyChatId() {
+    if (!parsedGroup || !parsedGroup.ok) return;
+    try {
+      await navigator.clipboard.writeText(parsedGroup.value.chatId);
+      setCopiedChatId(true);
+    } catch {
+      // Fallback ignored if clipboard blocked
+    }
+  }
 
   return (
     <section className="panel" aria-labelledby="tg-group-heading">
-      <div className={`panel-header ${!isOpen ? 'panel-header--collapsed' : ''}`}>
+      <div className={`accordion-header ${!isOpen ? 'accordion-header--collapsed' : ''}`}>
         <button
           type="button"
-          className="panel-toggle"
+          className="accordion-trigger"
           aria-expanded={isOpen}
+          aria-controls="tg-group-body"
           onClick={() => setIsOpen((v) => !v)}
         >
-          {isOpen ? (
-            <ChevronDown size={15} aria-hidden="true" />
-          ) : (
-            <ChevronRight size={15} aria-hidden="true" />
-          )}
-          <div>
+          <div className="accordion-trigger-text">
             <h2 id="tg-group-heading" className="panel-title">
               Telegram Routing
             </h2>
-            <p className="panel-subtitle mono">
-              {parsedGroup && parsedGroup.ok ? parsedGroup.value.chatId : 'No group'} · {mappedCount}/{topics.length} topics mapped
+            <p className="panel-subtitle">
+              {parsedGroup && parsedGroup.ok ? (
+                <>
+                  <span>Group </span>
+                  <span className="mono">{parsedGroup.value.chatId}</span>
+                </>
+              ) : (
+                <span>No group selected</span>
+              )}
+              {' · '}
+              <span className="tabular">
+                {mappedCount}/{topics.length} topics mapped
+              </span>
             </p>
+          </div>
+
+          <div className="accordion-trigger-right">
+            {topics.length > 0 && (
+              <span
+                className={`status-chip ${
+                  allMapped ? 'status-chip--success' : 'status-chip--warning'
+                }`}
+              >
+                <span className="status-dot" aria-hidden="true" />
+                <span>
+                  {allMapped
+                    ? `✓ ${mappedCount}/${topics.length} topics mapped`
+                    : `${mappedCount}/${topics.length} mapped`}
+                </span>
+              </span>
+            )}
+            <ChevronDown
+              size={18}
+              className={`accordion-chevron ${isOpen ? 'accordion-chevron--open' : ''}`}
+              aria-hidden="true"
+            />
           </div>
         </button>
 
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={onVerifyGroup}
-          disabled={isVerifying || isLocked}
-          aria-busy={isVerifying}
-          title="Check bot permissions and forum topics on this Telegram group"
-        >
-          {isVerifying ? (
-            <Loader2 size={13} className="spin" aria-hidden="true" />
-          ) : (
-            <ShieldCheck size={13} aria-hidden="true" />
-          )}
-          <span>{isVerifying ? 'Checking...' : 'Check'}</span>
-        </button>
+        <div className="accordion-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onVerifyGroup}
+            disabled={isVerifying || isLocked}
+            aria-busy={isVerifying}
+            title="Check bot permissions and forum topics on this Telegram group"
+          >
+            {isVerifying ? (
+              <Loader2 size={14} className="spin" aria-hidden="true" />
+            ) : (
+              <ShieldCheck size={14} aria-hidden="true" />
+            )}
+            <span>{isVerifying ? 'Checking...' : 'Check'}</span>
+          </button>
+        </div>
       </div>
 
       {isOpen && (
-        <div
-          className="panel-body"
-          style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}
-        >
-          <div className="form-grid form-grid--two">
+        <div id="tg-group-body" className="panel-body">
+          {parsedGroup && parsedGroup.ok && (
+            <div className="routing-chat-row">
+              <div className="routing-chat-meta">
+                <span className="field-label" style={{ color: 'var(--text-2)' }}>
+                  Resolved Chat ID:
+                </span>
+                <code className="mono" style={{ fontSize: '13px', fontWeight: 600 }}>
+                  {parsedGroup.value.chatId}
+                </code>
+                {parsedGroup.value.messageThreadId !== null && (
+                  <span className="status-chip status-chip--accent mono">
+                    Thread #{parsedGroup.value.messageThreadId}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={handleCopyChatId}
+                aria-label="Copy Telegram chat ID"
+              >
+                {copiedChatId ? (
+                  <Check size={13} aria-hidden="true" />
+                ) : (
+                  <Copy size={13} aria-hidden="true" />
+                )}
+                <span>{copiedChatId ? 'Copied' : 'Copy ID'}</span>
+              </button>
+            </div>
+          )}
+
+          <div
+            className="form-grid form-grid--two"
+            style={{ marginBottom: '20px' }}
+          >
             <div className="field">
               <label
                 htmlFor="cfg-tg-chat-id"
                 className="field-label"
                 title="Enter internal supergroup ID (6082520260), group/thread (6082520260/5), or t.me/c link"
               >
-                Group ID
+                Group ID or Link
               </label>
               <input
                 id="cfg-tg-chat-id"
                 type="text"
-                className="field-input mono"
+                className="field-input field-input--mono"
                 value={telegramChatId}
                 placeholder="6082520260 or 6082520260/5"
                 disabled={isLocked}
                 onChange={(e) => onChangeChatId(e.target.value)}
               />
-              {parsedGroup && parsedGroup.ok && (
-                <span className="field-hint mono">
-                  chat_id: {parsedGroup.value.chatId}
-                  {parsedGroup.value.messageThreadId !== null
-                    ? ` · thread: ${parsedGroup.value.messageThreadId}`
-                    : ''}
-                </span>
-              )}
               {parsedGroup && !parsedGroup.ok && (
                 <span className="field-error" role="alert">
                   {parsedGroup.error}

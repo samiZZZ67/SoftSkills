@@ -330,13 +330,6 @@ export function useCourseWorkspace() {
 
   const deleteSelectedCourse = useCallback(async () => {
     if (!selectedCourse || courseActionLockRef.current) return;
-    if (
-      !window.confirm(
-        `Delete "${selectedCourse.name}" and all generated lesson files?`
-      )
-    ) {
-      return;
-    }
     courseActionLockRef.current = true;
     setPendingAction('delete');
     const deletedId = selectedCourse.id;

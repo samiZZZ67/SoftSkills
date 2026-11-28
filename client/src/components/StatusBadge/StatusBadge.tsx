@@ -1,52 +1,37 @@
-import {
-  AlertCircle,
-  CheckCircle2,
-  Clock,
-  Loader2,
-  PauseCircle,
-  PlayCircle,
-  Repeat,
-  Send,
-} from 'lucide-react';
 import type { CourseStatus, DeliveryMode, LessonStatus } from '../../types/course';
 
-type Variant = 'success' | 'info' | 'warning' | 'danger' | 'neutral';
+type ChipTone = 'success' | 'warning' | 'accent' | 'danger' | 'neutral';
 
-const COURSE_META: Record<
-  CourseStatus,
-  { label: string; variant: Variant; Icon: typeof Clock }
-> = {
-  draft: { label: 'Draft', variant: 'neutral', Icon: Clock },
-  generating: { label: 'Generating', variant: 'info', Icon: Loader2 },
-  ready: { label: 'Ready', variant: 'info', Icon: CheckCircle2 },
-  active: { label: 'Active', variant: 'success', Icon: PlayCircle },
-  paused: { label: 'Paused', variant: 'warning', Icon: PauseCircle },
-  completed: { label: 'Completed', variant: 'success', Icon: CheckCircle2 },
-  error: { label: 'Needs Attention', variant: 'danger', Icon: AlertCircle },
+interface StatusMeta {
+  label: string;
+  tone: ChipTone;
+}
+
+const COURSE_META: Record<CourseStatus, StatusMeta> = {
+  draft: { label: 'Draft', tone: 'neutral' },
+  ready: { label: 'Ready', tone: 'accent' },
+  generating: { label: 'Generating', tone: 'accent' },
+  active: { label: 'Active', tone: 'success' },
+  paused: { label: 'Paused', tone: 'warning' },
+  completed: { label: 'Completed', tone: 'accent' },
+  error: { label: 'Failed', tone: 'danger' },
 };
 
-const LESSON_META: Record<
-  LessonStatus,
-  { label: string; variant: Variant; Icon: typeof Clock }
-> = {
-  planned: { label: 'Planned', variant: 'neutral', Icon: Clock },
-  generating: { label: 'Generating', variant: 'info', Icon: Loader2 },
-  ready: { label: 'Scheduled', variant: 'info', Icon: Clock },
-  sending: { label: 'Sending', variant: 'info', Icon: Send },
-  delivered: { label: 'Delivered', variant: 'success', Icon: CheckCircle2 },
-  failed: { label: 'Failed', variant: 'danger', Icon: AlertCircle },
+const LESSON_META: Record<LessonStatus, StatusMeta> = {
+  planned: { label: 'Planned', tone: 'neutral' },
+  generating: { label: 'Generating', tone: 'accent' },
+  ready: { label: 'Scheduled', tone: 'accent' },
+  sending: { label: 'Sending', tone: 'accent' },
+  delivered: { label: 'Delivered', tone: 'success' },
+  failed: { label: 'Failed', tone: 'danger' },
 };
 
 export function CourseStatusBadge({ status }: { status: CourseStatus }) {
-  const { label, variant, Icon } = COURSE_META[status];
+  const meta = COURSE_META[status] || COURSE_META.draft;
   return (
-    <span className={`status-badge status-badge--${variant}`}>
-      <Icon
-        size={12}
-        aria-hidden="true"
-        className={status === 'generating' ? 'spin' : undefined}
-      />
-      <span>{label}</span>
+    <span className={`status-chip status-chip--${meta.tone}`}>
+      <span className="status-dot" aria-hidden="true" />
+      <span>{meta.label}</span>
     </span>
   );
 }
@@ -61,16 +46,16 @@ export function LessonStatusBadge({
   if (status === 'delivered' && deliveryMode === 'manual_resend') {
     return (
       <span
-        className="status-badge status-badge--info"
+        className="status-chip status-chip--accent"
         title="Delivered earlier and manually resent"
       >
-        <Repeat size={12} aria-hidden="true" />
+        <span className="status-dot" aria-hidden="true" />
         <span>Resent</span>
       </span>
     );
   }
 
-  const { label, variant, Icon } = LESSON_META[status];
+  const meta = LESSON_META[status] || LESSON_META.planned;
   const tip =
     status === 'delivered' && deliveryMode === 'manual_override'
       ? 'First-time delivery (manual)'
@@ -79,13 +64,9 @@ export function LessonStatusBadge({
         : undefined;
 
   return (
-    <span className={`status-badge status-badge--${variant}`} title={tip}>
-      <Icon
-        size={12}
-        aria-hidden="true"
-        className={status === 'generating' ? 'spin' : undefined}
-      />
-      <span>{label}</span>
+    <span className={`status-chip status-chip--${meta.tone}`} title={tip}>
+      <span className="status-dot" aria-hidden="true" />
+      <span>{meta.label}</span>
     </span>
   );
 }

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
 
 interface CopilotHoverAnchorProps {
   onTransferText: (text: string) => void;
@@ -12,7 +11,6 @@ type AnchorSource =
 interface AnchorLayout {
   top: number;
   left: number;
-  flipLeft: boolean;
   text: string;
 }
 
@@ -22,7 +20,7 @@ const TEXT_TARGET_SELECTOR =
 const IGNORED_ANCESTOR_SELECTOR =
   '.ai-widget-root, .ai-copilot-anchor, button, input, textarea, select, label, [role="tab"], [role="button"]';
 
-const STACK_HEIGHT = 39;
+const DOT_SIZE = 10;
 
 function canUseHover(): boolean {
   return (
@@ -114,25 +112,23 @@ function computeAnchorLayout(source: AnchorSource): AnchorLayout | null {
 
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const top = Math.max(8, Math.min(vh - STACK_HEIGHT - 8, rect.top));
+  const top = Math.max(8, Math.min(vh - DOT_SIZE - 8, rect.top + 2));
 
   let left = rect.right + 8;
-  if (left > vw - 22) {
-    left = rect.left >= 26 ? rect.left - 20 : vw - 22;
+  if (left > vw - 18) {
+    left = rect.left >= 20 ? rect.left - 16 : vw - 18;
   }
-  left = Math.max(6, Math.min(vw - 20, left));
+  left = Math.max(6, Math.min(vw - 16, left));
 
   return {
     top,
     left,
-    flipLeft: left > vw - 140,
     text: source.text,
   };
 }
 
 export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) {
   const [anchor, setAnchor] = useState<AnchorLayout | null>(null);
-  const [isPopupOpen, setIsPopupOpen] = useState(false);
 
   const sourceRef = useRef<AnchorSource | null>(null);
   const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -153,7 +149,6 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
   const hideImmediately = useCallback(() => {
     clearTimers();
     sourceRef.current = null;
-    setIsPopupOpen(false);
     setAnchor(null);
   }, [clearTimers]);
 
@@ -168,7 +163,6 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
       hideTimerRef.current = setTimeout(() => {
         if (sourceRef.current?.kind === 'selection') return;
         sourceRef.current = null;
-        setIsPopupOpen(false);
         setAnchor(null);
       }, 220);
     };
@@ -184,7 +178,6 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
         return;
       }
 
-      // Preserve anchored selection controls instead of jumping on mouse hover
       const activeSelText = window.getSelection()?.toString().trim() || '';
       if (activeSelText && sourceRef.current?.kind === 'selection') {
         return;
@@ -212,7 +205,6 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
         hideTimerRef.current = null;
       }
 
-      // Already anchored to this text block: keep stationary, never track cursor
       if (
         sourceRef.current?.kind === 'element' &&
         sourceRef.current.element === targetEl
@@ -230,7 +222,6 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
         const nextLayout = computeAnchorLayout(nextSource);
         if (nextLayout) {
           sourceRef.current = nextSource;
-          setIsPopupOpen(false);
           setAnchor(nextLayout);
         }
       }, 110);
@@ -266,7 +257,6 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
       const nextLayout = computeAnchorLayout(nextSource);
       if (nextLayout) {
         sourceRef.current = nextSource;
-        setIsPopupOpen(false);
         setAnchor(nextLayout);
       }
     };
@@ -324,19 +314,15 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
 
   return (
     <div
-      className={`ai-copilot-anchor ${anchor.flipLeft ? 'ai-copilot-anchor--flip' : ''} ${
-        isPopupOpen ? 'ai-copilot-anchor--revealed' : ''
-      }`}
+      className="ai-copilot-anchor"
       style={{ top: `${anchor.top}px`, left: `${anchor.left}px` }}
       onPointerEnter={() => {
         if (hideTimerRef.current) {
           clearTimeout(hideTimerRef.current);
           hideTimerRef.current = null;
         }
-        setIsPopupOpen(true);
       }}
       onPointerLeave={() => {
-        setIsPopupOpen(false);
         if (sourceRef.current?.kind !== 'selection') {
           hideTimerRef.current = setTimeout(() => {
             sourceRef.current = null;
@@ -345,33 +331,14 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
         }
       }}
     >
-      <div className="ai-copilot-stack">
-        <button
-          type="button"
-          className="ai-copilot-dot"
-          aria-label="Send highlighted text to AI chat input"
-          title="Insert text into AI chat"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={handleActivate}
-        />
-        <button
-          type="button"
-          className="ai-copilot-pill"
-          aria-label="Open AI action for this text"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={handleActivate}
-        />
-      </div>
-
       <button
         type="button"
-        className="ai-copilot-popup"
+        className="ai-copilot-dot"
+        aria-label="Insert text into AI chat"
+        title="Insert text into AI chat"
         onMouseDown={(e) => e.preventDefault()}
         onClick={handleActivate}
-      >
-        <Sparkles size={11} aria-hidden="true" />
-        <span>Ask AI</span>
-      </button>
+      />
     </div>
   );
 }

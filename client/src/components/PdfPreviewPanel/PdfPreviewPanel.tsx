@@ -18,6 +18,7 @@ const AUTO_FLUSH_INTERVAL_MS = 10_000;
 
 interface PdfPreviewPanelProps {
   course: Course;
+  embedded?: boolean;
   onRecordPdfReading?: (courseId: string, deltaSeconds: number) => void;
   onFlushPdfReading?: (courseId: string, useKeepalive?: boolean) => void;
 }
@@ -51,6 +52,7 @@ function setCachedPdfUrl(cacheKey: string, url: string): void {
 
 export function PdfPreviewPanel({
   course,
+  embedded = false,
   onRecordPdfReading,
   onFlushPdfReading,
 }: PdfPreviewPanelProps) {
@@ -133,7 +135,6 @@ export function PdfPreviewPanel({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isExpanded]);
 
-  // Track visibility, window focus (including focus inside the embedded PDF iframe), and unload
   useEffect(() => {
     let blurCheckTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -156,7 +157,6 @@ export function PdfPreviewPanel({
 
     const handleBlur = () => {
       if (blurCheckTimer) clearTimeout(blurCheckTimer);
-      // Defer 50ms so clicking inside the PDF iframe keeps document.hasFocus() true
       blurCheckTimer = setTimeout(() => {
         const focused = document.hasFocus();
         setIsWindowFocused(focused);
@@ -186,7 +186,6 @@ export function PdfPreviewPanel({
     };
   }, [course.id]);
 
-  // Idle timeout when user is not interacting with the parent page or focused inside the PDF iframe
   useEffect(() => {
     if (!blobUrl || isLoading || error) return;
 
@@ -194,8 +193,6 @@ export function PdfPreviewPanel({
     const scheduleIdle = () => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
-        // Native PDF iframe captures wheel/key events internally without bubbling to window;
-        // if focus is actively inside the PDF iframe while the tab is visible, keep tracking.
         if (
           document.activeElement === iframeRef.current &&
           document.hasFocus() &&
@@ -238,7 +235,6 @@ export function PdfPreviewPanel({
     blobUrl && !isLoading && !error && isTabVisible && isWindowFocused && !isIdle
   );
 
-  // Active time ticker + periodic flush
   useEffect(() => {
     if (!isTrackingActive) return;
 
@@ -283,30 +279,43 @@ export function PdfPreviewPanel({
 
   return (
     <section
-      className={`panel pdf-preview-panel ${
+      className={`${embedded ? 'pdf-preview-embedded' : 'panel'} ${
         isExpanded ? 'pdf-preview-panel--expanded' : ''
       }`}
       aria-labelledby="pdf-preview-heading"
     >
-      <div className="panel-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
-          <FileText size={16} aria-hidden="true" style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+      <div className={embedded ? 'pdf-embedded-toolbar' : 'panel-header'}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+          {!embedded && (
+            <FileText
+              size={16}
+              aria-hidden="true"
+              style={{ color: 'var(--accent-ink)', flexShrink: 0 }}
+            />
+          )}
           <div style={{ minWidth: 0 }}>
-            <h2 id="pdf-preview-heading" className="panel-title">
-              Original PDF Preview
-            </h2>
-            <p className="panel-subtitle mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {course.original_filename} · {course.total_pages} pages · Selected p.{course.start_page}-{course.end_page}
+            {!embedded && (
+              <h2 id="pdf-preview-heading" className="panel-title">
+                Original PDF Preview
+              </h2>
+            )}
+            <p
+              id={embedded ? 'pdf-preview-heading' : undefined}
+              className="panel-subtitle"
+            >
+              <span className="mono">{course.original_filename}</span>
+              {' · '}
+              <span className="tabular">
+                {course.total_pages} pages · Selected p.{course.start_page}-{course.end_page}
+              </span>
             </p>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <span
-            className={`reading-status-pill mono ${
-              isTrackingActive
-                ? 'reading-status-pill--active'
-                : 'reading-status-pill--paused'
+            className={`status-chip mono ${
+              isTrackingActive ? 'status-chip--success' : 'status-chip--warning'
             }`}
             title={
               isTrackingActive
@@ -315,9 +324,9 @@ export function PdfPreviewPanel({
             }
           >
             {isTrackingActive ? (
-              <Clock size={11} aria-hidden="true" />
+              <Clock size={12} aria-hidden="true" />
             ) : (
-              <Pause size={11} aria-hidden="true" />
+              <Pause size={12} aria-hidden="true" />
             )}
             <span>
               {isTrackingActive ? 'Tracking' : 'Paused'} ·{' '}
@@ -330,10 +339,9 @@ export function PdfPreviewPanel({
             href={viewerHref}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ textDecoration: 'none' }}
             title="Open original PDF in a new browser tab"
           >
-            <ExternalLink size={12} aria-hidden="true" />
+            <ExternalLink size={13} aria-hidden="true" />
             <span>Open Tab</span>
           </a>
 
@@ -341,10 +349,9 @@ export function PdfPreviewPanel({
             className="btn btn-secondary btn-xs"
             href={viewerHref}
             download={course.original_filename}
-            style={{ textDecoration: 'none' }}
             title={`Download ${course.original_filename}`}
           >
-            <Download size={12} aria-hidden="true" />
+            <Download size={13} aria-hidden="true" />
             <span>Download</span>
           </a>
 
@@ -356,9 +363,9 @@ export function PdfPreviewPanel({
             title={isExpanded ? 'Exit full screen PDF preview' : 'Expand PDF preview'}
           >
             {isExpanded ? (
-              <Minimize2 size={12} aria-hidden="true" />
+              <Minimize2 size={13} aria-hidden="true" />
             ) : (
-              <Maximize2 size={12} aria-hidden="true" />
+              <Maximize2 size={13} aria-hidden="true" />
             )}
             <span>{isExpanded ? 'Collapse' : 'Expand'}</span>
           </button>
@@ -373,11 +380,11 @@ export function PdfPreviewPanel({
             aria-busy="true"
             aria-label="Loading original PDF"
           >
-            <div className="skeleton" style={{ height: '24px', width: '42%' }} />
-            <div className="skeleton" style={{ flex: 1, minHeight: '420px' }} />
+            <div className="skeleton-block" style={{ height: '24px', width: '42%' }} />
+            <div className="skeleton-block" style={{ flex: 1, minHeight: '420px' }} />
           </div>
         ) : error ? (
-          <div style={{ padding: '1rem' }}>
+          <div style={{ padding: '16px' }}>
             <div className="alert alert--error" role="alert">
               <span>{error}</span>
               <button
@@ -385,7 +392,7 @@ export function PdfPreviewPanel({
                 className="btn btn-secondary btn-sm"
                 onClick={() => void loadPdf(undefined, true)}
               >
-                <RefreshCw size={13} aria-hidden="true" />
+                <RefreshCw size={14} aria-hidden="true" />
                 <span>Retry</span>
               </button>
             </div>

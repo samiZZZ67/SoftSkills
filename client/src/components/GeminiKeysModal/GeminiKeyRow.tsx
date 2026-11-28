@@ -2,10 +2,10 @@ import { Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import type { GeminiApiKeyInfo, GeminiKeyStatus } from '../../types/course';
 
 const STATUS_STYLE: Record<GeminiKeyStatus, { label: string; cls: string }> = {
-  active: { label: 'Ready', cls: 'status-badge--neutral' },
-  rate_limited: { label: 'Cooldown', cls: 'status-badge--warning' },
-  invalid: { label: 'Invalid', cls: 'status-badge--danger' },
-  disabled: { label: 'Disabled', cls: 'status-badge--neutral' },
+  active: { label: 'Ready', cls: 'status-chip--success' },
+  rate_limited: { label: 'Cooldown', cls: 'status-chip--warning' },
+  invalid: { label: 'Invalid', cls: 'status-chip--danger' },
+  disabled: { label: 'Disabled', cls: 'status-chip--neutral' },
 };
 
 interface GeminiKeyRowProps {
@@ -28,24 +28,30 @@ export function GeminiKeyRow({
 
   return (
     <tr>
-      <td style={{ fontWeight: 500, fontSize: '0.8125rem' }}>{item.label}</td>
+      <td style={{ fontWeight: 500 }}>{item.label}</td>
       <td>
-        <span className="status-badge status-badge--neutral mono" style={{ textTransform: 'uppercase' }}>
-          {item.provider || 'gemini'}
+        <span
+          className="status-chip status-chip--neutral mono"
+          style={{ textTransform: 'uppercase' }}
+        >
+          <span>{item.provider || 'gemini'}</span>
         </span>
       </td>
-      <td className="mono" style={{ fontSize: '0.78rem' }}>{item.masked_key}</td>
+      <td className="mono" style={{ fontSize: '13px' }}>{item.masked_key}</td>
       <td>
-        <span className={`status-badge ${meta.cls}`}>{meta.label}</span>
+        <span className={`status-chip ${meta.cls}`}>
+          <span className="status-dot" aria-hidden="true" />
+          <span>{meta.label}</span>
+        </span>
         {item.last_error && (
-          <div className="field-error" style={{ marginTop: '0.2rem' }}>
+          <div className="field-error" style={{ marginTop: '4px' }}>
             {item.last_error}
           </div>
         )}
       </td>
-      <td className="mono" style={{ fontSize: '0.78rem' }}>{item.total_requests}</td>
+      <td className="tabular">{item.total_requests}</td>
       <td>
-        <div style={{ display: 'flex', gap: '0.25rem' }}>
+        <div style={{ display: 'flex', gap: '6px' }}>
           <button
             type="button"
             className="btn btn-secondary btn-xs"
@@ -63,7 +69,7 @@ export function GeminiKeyRow({
           </button>
           <button
             type="button"
-            className="btn btn-ghost btn-xs btn-icon"
+            className="btn btn-secondary btn-xs btn-icon"
             disabled={anyBusy}
             aria-busy={isRemoving}
             onClick={() => onRemove(item.id)}

@@ -1,71 +1,220 @@
-:root {
-  /* Surface & Canvas */
-  --bg-canvas: #f6f7f9;
-  --bg-surface: #ffffff;
-  --bg-subtle: #f1f3f5;
-  --bg-hover: #eaecef;
+/* ==========================================================================
+   Course to Telegram — Design Tokens (Warm Paper & Ink + Telegram Blue)
+   Light & Dark themes, 8px grid, semantic status & focus tokens.
+   ========================================================================== */
 
-  /* Ink / Text (WCAG AA+ on light surfaces) */
-  --text-primary: #111827;
-  --text-secondary: #374151;
-  --text-muted: #6b7280;
-  --text-inverse: #ffffff;
+:root {
+  /* Color scheme default */
+  color-scheme: light;
+
+  /* Surfaces (Warm Paper & Ink) */
+  --bg: #FAF6EF;
+  --bg-sidebar: #F3ECDF;
+  --surface: #FFFFFF;
+  --surface-inset: #F7F1E6;
 
   /* Borders */
-  --border-default: #e2e5e9;
-  --border-strong: #cbd2d9;
+  --border: #E6DCC9;
+  --border-strong: #D3C4AB;
 
-  /* Accent (crisp technical slate-blue, not purple) */
-  --accent-primary: #0f6cbd;
-  --accent-hover: #0c599e;
-  --accent-soft: #eaf3fc;
-  --accent-border: #b6d8f5;
+  /* Ink / Typography */
+  --text: #2B1D14;
+  --text-2: #6F5B4B;
+  --text-3: #8A7868; /* Hints / placeholders / disabled helper text only */
 
-  /* Floating AI Assistant Accent (dark orange) */
-  --ai-accent: #c2410c;
-  --ai-accent-hover: #9a3412;
-  --ai-accent-soft: #fff7ed;
-  --ai-accent-border: #fdba74;
+  /* Brand (logo tile only) */
+  --brand: #5A3420;
+  --on-brand: #FAF6EF;
 
-  /* Semantic States */
-  --success-text: #14532d;
-  --success-bg: #dcfce7;
-  --success-border: #86efac;
+  /* Primary Accent — Telegram Blue (reserved for primary/send & active indicators) */
+  --accent: #1B78B8;
+  --accent-hover: #16649B;
+  --accent-soft: #E5F0F9;
+  --accent-ink: #1B5F94;
+  --on-accent: #FFFFFF;
 
-  --info-text: #0c4a6e;
-  --info-bg: #e0f2fe;
-  --info-border: #7dd3fc;
+  /* Semantic Status */
+  --success: #2E9E57;
+  --success-soft: #E3F2E6;
+  --success-ink: #1F6B3A;
 
-  --warning-text: #78350f;
-  --warning-bg: #fef3c7;
-  --warning-border: #fcd34d;
+  --warning: #B87900;
+  --warning-soft: #FCEFD3;
+  --warning-ink: #8A5A00;
 
-  --danger-text: #991b1b;
-  --danger-bg: #fee2e2;
-  --danger-border: #fca5a5;
+  --danger: #C0392B;
+  --danger-soft: #FBE4E0;
+  --danger-ink: #A12A1E;
+  --on-danger: #FFFFFF;
 
-  --neutral-text: #374151;
-  --neutral-bg: #f3f4f6;
-  --neutral-border: #d1d5db;
-
-  /* Spacing Scale (0.25rem base) */
-  --space-1: 0.25rem;
-  --space-2: 0.5rem;
-  --space-3: 0.75rem;
-  --space-4: 1rem;
-  --space-5: 1.25rem;
-  --space-6: 1.5rem;
-  --space-8: 2rem;
-
-  /* Radii */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  /* Progress & Focus */
+  --progress-track: #EADFCB;
+  --focus: rgba(27, 120, 184, 0.45);
+  --backdrop: rgba(43, 29, 20, 0.48);
 
   /* Typography */
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-serif: 'Source Serif 4', 'Iowan Old Style', Georgia, Cambria,
+    'Times New Roman', serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo,
+    Consolas, 'Liberation Mono', monospace;
 
-  /* Focus Ring */
-  --focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #0f6cbd;
+  --text-title-size: 22px;
+  --text-title-lh: 28px;
+  --text-section-size: 16px;
+  --text-section-lh: 24px;
+  --text-body-size: 14px;
+  --text-body-lh: 20px;
+  --text-meta-size: 13px;
+  --text-meta-lh: 18px;
+
+  /* 8px Spacing Grid */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radii */
+  --radius-sm: 8px;   /* buttons, inputs, rows */
+  --radius-md: 12px;  /* cards, modals, panels */
+  --radius-full: 999px; /* chips, pills */
+
+  /* Shadows */
+  --shadow-card: 0 1px 2px rgba(60, 40, 20, 0.06),
+    0 4px 16px rgba(60, 40, 20, 0.04);
+  --shadow-popover: 0 4px 12px rgba(43, 29, 20, 0.12),
+    0 12px 32px rgba(43, 29, 20, 0.08);
+  --shadow-modal: 0 12px 36px rgba(43, 29, 20, 0.18),
+    0 2px 8px rgba(43, 29, 20, 0.08);
+
+  /* Layout */
+  --topbar-height: 56px;
+  --sidebar-width: 320px;
+  --main-max-width: 1100px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 120ms;
+  --duration-base: 160ms;
+  --duration-slow: 180ms;
+
+  /* Legacy/compatibility aliases (do not introduce legacy colors) */
+  --bg-page: var(--bg);
+  --bg-card: var(--surface);
+  --bg-input: var(--surface);
+  --bg-subtle: var(--surface-inset);
+  --bg-hover: var(--bg-sidebar);
+  --text-primary: var(--text);
+  --text-secondary: var(--text-2);
+  --text-muted: var(--text-3);
+  --border-subtle: var(--border);
+  --primary: var(--accent);
+  --primary-hover: var(--accent-hover);
+  --primary-light: var(--accent-soft);
+}
+
+/* Explicit dark mode toggle */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #16110D;
+  --bg-sidebar: #1C1611;
+  --surface: #231C16;
+  --surface-inset: #2A221B;
+
+  --border: #3A2F25;
+  --border-strong: #4D3F31;
+
+  --text: #F3EADF;
+  --text-2: #C2AF9C;
+  --text-3: #9A8977;
+
+  --brand: #5A3420;
+  --on-brand: #F3EADF;
+
+  --accent: #4DA3E0;
+  --accent-hover: #6BB5E8;
+  --accent-soft: #16293A;
+  --accent-ink: #8CC6F0;
+  --on-accent: #0B1620;
+
+  --success: #4CBF7A;
+  --success-soft: #14281C;
+  --success-ink: #8EDBA9;
+
+  --warning: #E0AE4C;
+  --warning-soft: #33260A;
+  --warning-ink: #F0C56A;
+
+  --danger: #E5604F;
+  --danger-soft: #3A1814;
+  --danger-ink: #F29A8E;
+  --on-danger: #1B0907;
+
+  --progress-track: #3A2F25;
+  --focus: rgba(77, 163, 224, 0.52);
+  --backdrop: rgba(10, 7, 5, 0.72);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32),
+    0 4px 16px rgba(0, 0, 0, 0.24);
+  --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-modal: 0 16px 48px rgba(0, 0, 0, 0.55),
+    0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+/* System dark mode fallback when user has not explicitly picked a theme */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --bg: #16110D;
+    --bg-sidebar: #1C1611;
+    --surface: #231C16;
+    --surface-inset: #2A221B;
+
+    --border: #3A2F25;
+    --border-strong: #4D3F31;
+
+    --text: #F3EADF;
+    --text-2: #C2AF9C;
+    --text-3: #9A8977;
+
+    --brand: #5A3420;
+    --on-brand: #F3EADF;
+
+    --accent: #4DA3E0;
+    --accent-hover: #6BB5E8;
+    --accent-soft: #16293A;
+    --accent-ink: #8CC6F0;
+    --on-accent: #0B1620;
+
+    --success: #4CBF7A;
+    --success-soft: #14281C;
+    --success-ink: #8EDBA9;
+
+    --warning: #E0AE4C;
+    --warning-soft: #33260A;
+    --warning-ink: #F0C56A;
+
+    --danger: #E5604F;
+    --danger-soft: #3A1814;
+    --danger-ink: #F29A8E;
+    --on-danger: #1B0907;
+
+    --progress-track: #3A2F25;
+    --focus: rgba(77, 163, 224, 0.52);
+    --backdrop: rgba(10, 7, 5, 0.72);
+
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32),
+      0 4px 16px rgba(0, 0, 0, 0.24);
+    --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.45),
+      0 2px 6px rgba(0, 0, 0, 0.3);
+    --shadow-modal: 0 16px 48px rgba(0, 0, 0, 0.55),
+      0 4px 12px rgba(0, 0, 0, 0.35);
+  }
 }

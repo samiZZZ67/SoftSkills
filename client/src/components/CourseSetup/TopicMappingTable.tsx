@@ -75,37 +75,38 @@ export function TopicMappingTable({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '0.5rem',
+          gap: '8px',
           flexWrap: 'wrap',
-          marginBottom: '0.5rem',
+          marginBottom: '12px',
         }}
       >
         <h3 className="panel-title">Topic Mapping</h3>
 
-        <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <button
             type="button"
-            className="btn btn-secondary btn-xs"
+            className="btn btn-secondary btn-sm"
             onClick={onDetectTopics}
             disabled={disabled || isDetecting}
             aria-busy={isDetecting}
             title="Detect topics automatically from selected pages"
           >
             {isDetecting ? (
-              <Loader2 size={12} className="spin" aria-hidden="true" />
+              <Loader2 size={14} className="spin" aria-hidden="true" />
             ) : (
-              <Sparkles size={12} aria-hidden="true" />
+              <Sparkles size={14} aria-hidden="true" />
             )}
             <span>{isDetecting ? 'Detecting...' : 'Detect'}</span>
           </button>
+
           <button
             type="button"
-            className="btn btn-secondary btn-xs"
+            className="btn btn-secondary btn-sm"
             onClick={addRow}
             disabled={disabled}
             title="Add topic mapping row"
           >
-            <Plus size={12} aria-hidden="true" />
+            <Plus size={14} aria-hidden="true" />
             <span>Add</span>
           </button>
         </div>
@@ -115,19 +116,21 @@ export function TopicMappingTable({
         <div
           role="status"
           style={{
-            padding: '0.75rem',
+            padding: '16px',
             border: '1px dashed var(--border-strong)',
-            borderRadius: 'var(--radius-md)',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--surface-inset)',
             textAlign: 'center',
-            color: 'var(--text-muted)',
-            fontSize: '0.8125rem',
+            color: 'var(--text-2)',
+            fontSize: 'var(--text-meta-size)',
           }}
         >
-          No topics mapped. Click <strong>Detect</strong> or <strong>Add</strong>.
+          No topics mapped yet. Click <strong>Detect</strong> to scan your course or{' '}
+          <strong>Add</strong> to map manually.
         </div>
       ) : (
         <div className="table-wrap">
-          <table className="data-table data-table--compact data-table--wide">
+          <table className="data-table data-table--compact">
             <thead>
               <tr>
                 <th scope="col">Course Topic</th>
@@ -136,7 +139,10 @@ export function TopicMappingTable({
                 <th scope="col" title="Enter thread ID (e.g., 5) or group/thread (6082520260/5)">
                   Topic ID
                 </th>
-                <th scope="col" style={{ width: '40px' }}>
+                <th scope="col" style={{ width: '116px' }}>
+                  Mapping
+                </th>
+                <th scope="col" style={{ width: '48px' }}>
                   <span className="sr-only">Remove</span>
                 </th>
               </tr>
@@ -151,6 +157,9 @@ export function TopicMappingTable({
                       ? String(topic.message_thread_id)
                       : '';
                 const parsed = parseTopicFieldInput(displayVal);
+                const isMapped =
+                  Boolean(topic.message_thread_id && topic.message_thread_id > 1) &&
+                  !parsed.error;
 
                 return (
                   <tr key={rowKey}>
@@ -173,7 +182,7 @@ export function TopicMappingTable({
                       <input
                         type="text"
                         aria-label={`Filename slug ${idx + 1}`}
-                        className="field-input mono"
+                        className="field-input field-input--mono"
                         value={topic.topic_slug}
                         placeholder="css"
                         disabled={disabled}
@@ -206,7 +215,7 @@ export function TopicMappingTable({
                         type="text"
                         inputMode="text"
                         aria-label={`Telegram topic identifier ${idx + 1}`}
-                        className="field-input mono"
+                        className="field-input field-input--mono"
                         value={displayVal}
                         placeholder="5 or 6082520260/5"
                         disabled={disabled}
@@ -232,14 +241,32 @@ export function TopicMappingTable({
                       ) : null}
                     </td>
                     <td>
+                      {parsed.error ? (
+                        <span className="status-chip status-chip--danger">
+                          <span className="status-dot" aria-hidden="true" />
+                          <span>Invalid</span>
+                        </span>
+                      ) : isMapped ? (
+                        <span className="status-chip status-chip--success">
+                          <span className="status-dot" aria-hidden="true" />
+                          <span>Mapped</span>
+                        </span>
+                      ) : (
+                        <span className="status-chip status-chip--warning">
+                          <span className="status-dot" aria-hidden="true" />
+                          <span>Needs ID</span>
+                        </span>
+                      )}
+                    </td>
+                    <td>
                       <button
                         type="button"
-                        className="btn btn-ghost btn-sm"
+                        className="btn btn-secondary btn-xs btn-icon"
                         aria-label={`Remove topic ${topic.course_topic_name || idx + 1}`}
                         disabled={disabled}
                         onClick={() => removeRow(rowKey)}
                       >
-                        <Trash2 size={15} aria-hidden="true" />
+                        <Trash2 size={14} aria-hidden="true" />
                       </button>
                     </td>
                   </tr>

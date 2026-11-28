@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Loader2, Save } from 'lucide-react';
+import { Check, ChevronDown, Loader2, Save } from 'lucide-react';
 import type { Course, DayNumberingMode } from '../../types/course';
 
 interface CourseScheduleCardProps {
@@ -14,14 +14,15 @@ interface CourseScheduleCardProps {
   dayNumberingMode: DayNumberingMode;
   isLocked: boolean;
   isSaving: boolean;
-  onChangeName: (v: string) => void;
-  onChangeStartPage: (v: number) => void;
-  onChangeEndPage: (v: number) => void;
-  onChangeTotalDays: (v: number) => void;
-  onChangeNextDeliveryDate: (v: string) => void;
-  onChangeDailySendTime: (v: string) => void;
-  onChangeTimezone: (v: string) => void;
-  onChangeDayNumberingMode: (v: DayNumberingMode) => void;
+  isDirty?: boolean;
+  onChangeName: (value: string) => void;
+  onChangeStartPage: (value: number) => void;
+  onChangeEndPage: (value: number) => void;
+  onChangeTotalDays: (value: number) => void;
+  onChangeNextDeliveryDate: (value: string) => void;
+  onChangeDailySendTime: (value: string) => void;
+  onChangeTimezone: (value: string) => void;
+  onChangeDayNumberingMode: (value: DayNumberingMode) => void;
 }
 
 export function CourseScheduleCard({
@@ -36,6 +37,7 @@ export function CourseScheduleCard({
   dayNumberingMode,
   isLocked,
   isSaving,
+  isDirty = true,
   onChangeName,
   onChangeStartPage,
   onChangeEndPage,
@@ -47,48 +49,79 @@ export function CourseScheduleCard({
 }: CourseScheduleCardProps) {
   const [isOpen, setIsOpen] = useState(true);
 
+  const saveDisabled = isLocked || isSaving || !isDirty;
+
   return (
     <section className="panel" aria-labelledby="course-params-heading">
-      <div className={`panel-header ${!isOpen ? 'panel-header--collapsed' : ''}`}>
+      <div className={`accordion-header ${!isOpen ? 'accordion-header--collapsed' : ''}`}>
         <button
           type="button"
-          className="panel-toggle"
+          className="accordion-trigger"
           aria-expanded={isOpen}
+          aria-controls="course-params-body"
           onClick={() => setIsOpen((v) => !v)}
         >
-          {isOpen ? (
-            <ChevronDown size={15} aria-hidden="true" />
-          ) : (
-            <ChevronRight size={15} aria-hidden="true" />
-          )}
-          <div>
+          <div className="accordion-trigger-text">
             <h2 id="course-params-heading" className="panel-title">
               Study Plan &amp; Schedule
             </h2>
-            <p className="panel-subtitle mono">
-              {course.original_filename} · p.{startPage}-{endPage}/{course.total_pages} · {totalDays}d · {dailySendTime} {timezone}
+            <p className="panel-subtitle">
+              <span className="mono">{course.original_filename}</span>
+              {' · '}
+              <span className="tabular">
+                p.{startPage}-{endPage}/{course.total_pages} · {totalDays}d
+              </span>
+              {' · '}
+              <span className="mono">{dailySendTime}</span> {timezone}
             </p>
+          </div>
+
+          <div className="accordion-trigger-right">
+            {isDirty ? (
+              <span className="status-chip status-chip--warning">
+                <span className="status-dot" aria-hidden="true" />
+                <span>Unsaved edits</span>
+              </span>
+            ) : (
+              <span className="status-chip status-chip--success">
+                <span className="status-dot" aria-hidden="true" />
+                <span>Synced</span>
+              </span>
+            )}
+            <ChevronDown
+              size={18}
+              className={`accordion-chevron ${isOpen ? 'accordion-chevron--open' : ''}`}
+              aria-hidden="true"
+            />
           </div>
         </button>
 
-        <button
-          type="submit"
-          className="btn btn-primary btn-sm"
-          disabled={isLocked || isSaving}
-          aria-busy={isSaving}
-          title="Save course parameters and Telegram routing"
-        >
-          {isSaving ? (
-            <Loader2 size={13} className="spin" aria-hidden="true" />
-          ) : (
-            <Save size={13} aria-hidden="true" />
-          )}
-          <span>{isSaving ? 'Saving...' : 'Save'}</span>
-        </button>
+        <div className="accordion-actions">
+          <button
+            type="submit"
+            className={`btn btn-sm ${isDirty ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={saveDisabled}
+            aria-busy={isSaving}
+            title={
+              isDirty
+                ? 'Save course parameters and Telegram routing'
+                : 'No unsaved changes'
+            }
+          >
+            {isSaving ? (
+              <Loader2 size={14} className="spin" aria-hidden="true" />
+            ) : isDirty ? (
+              <Save size={14} aria-hidden="true" />
+            ) : (
+              <Check size={14} aria-hidden="true" />
+            )}
+            <span>{isSaving ? 'Saving...' : 'Save'}</span>
+          </button>
+        </div>
       </div>
 
       {isOpen && (
-        <div className="panel-body">
+        <div id="course-params-body" className="panel-body">
           <div className="form-grid form-grid--four">
             <div className="field">
               <label htmlFor="cfg-course-name" className="field-label">
@@ -118,7 +151,7 @@ export function CourseScheduleCard({
                 type="number"
                 min={1}
                 max={course.total_pages}
-                className="field-input mono"
+                className="field-input tabular"
                 value={startPage}
                 disabled={isLocked || isSaving}
                 required
@@ -139,7 +172,7 @@ export function CourseScheduleCard({
                 type="number"
                 min={startPage}
                 max={course.total_pages}
-                className="field-input mono"
+                className="field-input tabular"
                 value={endPage}
                 disabled={isLocked || isSaving}
                 required
@@ -160,7 +193,7 @@ export function CourseScheduleCard({
                 type="number"
                 min={1}
                 max={365}
-                className="field-input mono"
+                className="field-input tabular"
                 value={totalDays}
                 disabled={isLocked || isSaving}
                 required
@@ -179,7 +212,7 @@ export function CourseScheduleCard({
               <input
                 id="cfg-next-date"
                 type="date"
-                className="field-input mono"
+                className="field-input field-input--mono"
                 value={nextDeliveryDate}
                 disabled={isLocked || isSaving}
                 onChange={(e) => onChangeNextDeliveryDate(e.target.value)}
@@ -197,7 +230,7 @@ export function CourseScheduleCard({
               <input
                 id="cfg-send-time"
                 type="time"
-                className="field-input mono"
+                className="field-input field-input--mono"
                 value={dailySendTime}
                 disabled={isLocked || isSaving}
                 required
@@ -216,7 +249,7 @@ export function CourseScheduleCard({
               <input
                 id="cfg-timezone"
                 type="text"
-                className="field-input mono"
+                className="field-input"
                 value={timezone}
                 disabled={isLocked || isSaving}
                 required

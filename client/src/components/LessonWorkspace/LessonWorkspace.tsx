@@ -1,4 +1,4 @@
-import { CheckCircle2, Eye, Loader2, RefreshCw, Repeat, Send } from 'lucide-react';
+import { CheckCircle2, Eye, ListChecks, Loader2, RefreshCw, Repeat, Send } from 'lucide-react';
 import type { BusyLessonAction } from '../../hooks/useCourseWorkspace';
 import type { DeliveryLog, Lesson } from '../../types/course';
 import {
@@ -31,10 +31,13 @@ export function LessonWorkspace({
   if (lessons.length === 0) {
     return (
       <section className="panel" aria-label="Generated lessons">
-        <div className="empty-state" style={{ border: 0, padding: '1.5rem 1rem' }}>
+        <div className="empty-state">
+          <div className="empty-state-icon" aria-hidden="true">
+            <ListChecks size={20} />
+          </div>
           <h3 className="empty-state-title">No daily lessons yet</h3>
-          <p className="empty-state-desc" style={{ marginBottom: 0 }}>
-            Click <strong>Generate &amp; Start</strong> above to build lessons.
+          <p className="empty-state-desc">
+            Click <strong>Generate &amp; Start</strong> in the course header to build your daily Markdown lessons.
           </p>
         </div>
       </section>
@@ -60,12 +63,12 @@ export function LessonWorkspace({
         <table className="data-table data-table--compact">
           <thead>
             <tr>
-              <th scope="col" style={{ width: '52px' }}>Day</th>
+              <th scope="col" style={{ width: '56px' }}>Day</th>
               <th scope="col">Lesson</th>
-              <th scope="col" style={{ width: '130px' }}>Topic</th>
-              <th scope="col" style={{ width: '120px' }}>Reading</th>
-              <th scope="col" style={{ width: '122px' }}>Status</th>
-              <th scope="col" style={{ width: '156px', textAlign: 'right' }}>Actions</th>
+              <th scope="col" style={{ width: '150px' }}>Topic</th>
+              <th scope="col" style={{ width: '132px' }}>Reading</th>
+              <th scope="col" style={{ width: '128px' }}>Status</th>
+              <th scope="col" style={{ width: '164px', textAlign: 'right' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -103,17 +106,25 @@ export function LessonWorkspace({
                     }`
                   : '';
 
-              const sentCount = sentCounts.get(lesson.id) || (lesson.status === 'delivered' ? 1 : 0);
+              const sentCount =
+                sentCounts.get(lesson.id) || (lesson.status === 'delivered' ? 1 : 0);
 
               return (
                 <tr key={lesson.id}>
-                  <td className="mono" style={{ fontWeight: 600, fontSize: '0.8125rem' }}>
+                  <td className="tabular" style={{ fontWeight: 600 }}>
                     D{lesson.study_day}
                   </td>
 
                   <td style={{ maxWidth: '340px' }}>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.45rem', flexWrap: 'wrap' }}>
-                      <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--accent-primary)', fontWeight: 600 }}>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
+                      <span
+                        className="mono"
+                        style={{
+                          fontSize: '12px',
+                          color: 'var(--accent-ink)',
+                          fontWeight: 600,
+                        }}
+                      >
                         {lesson.filename}
                       </span>
                       {canPreview ? (
@@ -123,17 +134,25 @@ export function LessonWorkspace({
                           onClick={() => onPreview(lesson)}
                           title={lesson.title}
                         >
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '240px' }}>
+                          <span
+                            style={{
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              maxWidth: '240px',
+                            }}
+                          >
                             {lesson.title}
                           </span>
                         </button>
                       ) : (
-                        <span style={{ fontSize: '0.8125rem', fontWeight: 500 }}>
-                          {lesson.title}
-                        </span>
+                        <span style={{ fontWeight: 500 }}>{lesson.title}</span>
                       )}
                       {pagesText && (
-                        <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                        <span
+                          className="tabular"
+                          style={{ fontSize: '12px', color: 'var(--text-2)' }}
+                        >
                           {pagesText}
                         </span>
                       )}
@@ -145,10 +164,10 @@ export function LessonWorkspace({
                     )}
                   </td>
 
-                  <td style={{ fontSize: '0.78rem' }}>
-                    <span>{lesson.course_topic_name}</span>
+                  <td style={{ fontSize: '13px', color: 'var(--text-2)' }}>
+                    <span style={{ color: 'var(--text)' }}>{lesson.course_topic_name}</span>
                     {lesson.message_thread_id ? (
-                      <span className="mono" style={{ color: 'var(--text-muted)', fontSize: '0.72rem', marginLeft: '0.25rem' }}>
+                      <span className="mono" style={{ fontSize: '12px', marginLeft: '6px' }}>
                         #{lesson.message_thread_id}
                       </span>
                     ) : null}
@@ -162,17 +181,25 @@ export function LessonWorkspace({
                       return (
                         <div className="lesson-reading-cell">
                           <div className="lesson-reading-row">
-                            <span className="mono" style={{ fontSize: '0.74rem', fontWeight: 600 }}>
-                              {formatHoursMinutes(secs)}
-                            </span>
-                            {subHint ? (
-                              <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                                ({subHint})
+                            {secs > 0 ? (
+                              <>
+                                <span className="mono" style={{ fontSize: '13px', fontWeight: 600 }}>
+                                  {formatHoursMinutes(secs)}
+                                </span>
+                                {subHint ? (
+                                  <span style={{ fontSize: '12px', color: 'var(--text-2)' }}>
+                                    ({subHint})
+                                  </span>
+                                ) : null}
+                              </>
+                            ) : (
+                              <span style={{ fontSize: '13px', color: 'var(--text-3)' }}>
+                                Not read
                               </span>
-                            ) : null}
+                            )}
                           </div>
                           <div className="lesson-reading-row">
-                            <div className="progress-track" style={{ flex: 1, height: '4px' }}>
+                            <div className="progress-track" style={{ flex: 1 }}>
                               <div
                                 className={`progress-fill ${
                                   prog >= 100 ? 'progress-fill--complete' : ''
@@ -181,16 +208,19 @@ export function LessonWorkspace({
                               />
                             </div>
                             <span
-                              className="mono"
+                              className="tabular"
                               style={{
-                                fontSize: '0.68rem',
-                                color: prog >= 100 ? 'var(--success-text)' : 'var(--text-muted)',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                color: prog >= 100 ? 'var(--success-ink)' : 'var(--text-2)',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: '2px',
+                                minWidth: '34px',
+                                justifyContent: 'flex-end',
                               }}
                             >
-                              {prog >= 100 && <CheckCircle2 size={10} aria-hidden="true" />}
+                              {prog >= 100 && <CheckCircle2 size={11} aria-hidden="true" />}
                               <span>{prog}%</span>
                             </span>
                           </div>
@@ -206,15 +236,15 @@ export function LessonWorkspace({
                         : undefined
                     }
                   >
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                       <LessonStatusBadge
                         status={lesson.status}
                         deliveryMode={lesson.delivery_mode}
                       />
                       {sentCount > 1 && (
                         <span
-                          className="mono"
-                          style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}
+                          className="tabular"
+                          style={{ fontSize: '12px', color: 'var(--text-2)', fontWeight: 600 }}
                           title={`Sent ${sentCount} times total`}
                         >
                           {sentCount}x
@@ -224,7 +254,7 @@ export function LessonWorkspace({
                   </td>
 
                   <td>
-                    <div style={{ display: 'flex', gap: '0.25rem', justifyContent: 'flex-end', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' }}>
                       <button
                         type="button"
                         className="btn btn-secondary btn-xs btn-icon"
@@ -233,7 +263,7 @@ export function LessonWorkspace({
                         title={`Preview ${lesson.filename}`}
                         aria-label={`Preview ${lesson.filename}`}
                       >
-                        <Eye size={12} aria-hidden="true" />
+                        <Eye size={14} aria-hidden="true" />
                       </button>
 
                       <button
@@ -246,9 +276,9 @@ export function LessonWorkspace({
                         aria-label={`Regenerate ${lesson.filename}`}
                       >
                         {isRegenerating ? (
-                          <Loader2 size={12} className="spin" aria-hidden="true" />
+                          <Loader2 size={14} className="spin" aria-hidden="true" />
                         ) : (
-                          <RefreshCw size={12} aria-hidden="true" />
+                          <RefreshCw size={14} aria-hidden="true" />
                         )}
                       </button>
 
@@ -264,16 +294,16 @@ export function LessonWorkspace({
                           aria-label={`Resend ${lesson.filename}`}
                         >
                           {isSending ? (
-                            <Loader2 size={11} className="spin" aria-hidden="true" />
+                            <Loader2 size={13} className="spin" aria-hidden="true" />
                           ) : (
-                            <Repeat size={11} aria-hidden="true" />
+                            <Repeat size={13} aria-hidden="true" />
                           )}
                           <span>{isSending ? 'Sending...' : 'Resend'}</span>
                         </button>
                       ) : (
                         <button
                           type="button"
-                          className="btn btn-primary btn-xs"
+                          className="btn btn-secondary btn-xs"
                           disabled={!canSendFirst}
                           aria-busy={isSending}
                           onClick={() => onSendNow(lesson)}
@@ -281,9 +311,9 @@ export function LessonWorkspace({
                           aria-label={`Send ${lesson.filename} now`}
                         >
                           {isSending ? (
-                            <Loader2 size={11} className="spin" aria-hidden="true" />
+                            <Loader2 size={13} className="spin" aria-hidden="true" />
                           ) : (
-                            <Send size={11} aria-hidden="true" />
+                            <Send size={13} aria-hidden="true" />
                           )}
                           <span>
                             {isSending ? 'Sending...' : lesson.status === 'failed' ? 'Retry' : 'Send'}

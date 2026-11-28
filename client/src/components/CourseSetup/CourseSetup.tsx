@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import type { Course, CourseTopic, DayNumberingMode } from '../../types/course';
 import { extractLocalDateInput } from '../../utils/schedule';
@@ -23,6 +23,19 @@ function withRowKeys(items: CourseTopic[]): CourseTopic[] {
           ? String(item.message_thread_id)
           : '',
   }));
+}
+
+function serializeTopics(items: CourseTopic[]): string {
+  return JSON.stringify(
+    items.map((t) => ({
+      id: t.id || '',
+      course_topic_name: t.course_topic_name,
+      topic_slug: t.topic_slug,
+      telegram_topic_name: t.telegram_topic_name,
+      message_thread_id: t.message_thread_id,
+      telegram_identifier: t.telegram_identifier ?? '',
+    }))
+  );
 }
 
 export function CourseSetup({
@@ -76,6 +89,45 @@ export function CourseSetup({
     setTelegramGroupName(course.telegram_group_name);
     setTopics(withRowKeys(course.topics));
   }, [course]);
+
+  const initialDate = useMemo(
+    () =>
+      course.next_delivery_at
+        ? extractLocalDateInput(course.next_delivery_at, course.timezone)
+        : '',
+    [course.next_delivery_at, course.timezone]
+  );
+
+  const isDirty = useMemo(() => {
+    if (name !== course.name) return true;
+    if (Number(startPage) !== course.start_page) return true;
+    if (Number(endPage) !== course.end_page) return true;
+    if (Number(totalDays) !== course.total_days) return true;
+    if (nextDeliveryDate !== initialDate) return true;
+    if (dailySendTime !== course.daily_send_time) return true;
+    if (timezone !== course.timezone) return true;
+    if (dayNumberingMode !== course.day_numbering_mode) return true;
+    if (telegramChatId !== course.telegram_chat_id) return true;
+    if (telegramGroupName !== course.telegram_group_name) return true;
+    if (serializeTopics(topics) !== serializeTopics(withRowKeys(course.topics))) {
+      return true;
+    }
+    return false;
+  }, [
+    course,
+    dailySendTime,
+    dayNumberingMode,
+    endPage,
+    initialDate,
+    name,
+    nextDeliveryDate,
+    startPage,
+    telegramChatId,
+    telegramGroupName,
+    timezone,
+    topics,
+    totalDays,
+  ]);
 
   function handleTopicsChange(nextTopics: CourseTopic[]) {
     setTopics(nextTopics);
@@ -216,10 +268,7 @@ export function CourseSetup({
   const isLocked = course.status === 'generating';
 
   return (
-    <form
-      onSubmit={handleSave}
-      style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}
-    >
+    <form className="panel-stack" onSubmit={handleSave}>
       <CourseScheduleCard
         course={course}
         name={name}
@@ -232,6 +281,7 @@ export function CourseSetup({
         dayNumberingMode={dayNumberingMode}
         isLocked={isLocked}
         isSaving={isSaving}
+        isDirty={isDirty}
         onChangeName={setName}
         onChangeStartPage={setStartPage}
         onChangeEndPage={setEndPage}
