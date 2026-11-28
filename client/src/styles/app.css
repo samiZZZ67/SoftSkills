@@ -378,17 +378,18 @@ textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  height: 40px;
-  min-height: 40px;
-  padding: 0 var(--space-4);
+  gap: 6px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 14px;
   border-radius: var(--radius-sm);
   font-size: var(--text-body-size);
   line-height: 20px;
   font-weight: 500;
   cursor: pointer;
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid var(--btn-border);
+  background: var(--btn-bg);
+  color: var(--btn-ink);
   white-space: nowrap;
   text-decoration: none;
   transition:
@@ -404,47 +405,56 @@ textarea {
 }
 
 .btn-primary {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  border-color: var(--btn-primary-border);
+  font-weight: 600;
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--btn-primary-hover);
+  border-color: var(--btn-primary-border);
+}
+
+.btn-primary:active:not(:disabled) {
+  background: var(--btn-primary-active);
 }
 
 .btn-secondary {
-  background: transparent;
-  border: 1px solid var(--border-strong);
-  color: var(--text);
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
+  color: var(--btn-ink);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: var(--bg-sidebar);
-  border-color: var(--border-strong);
+  background: var(--btn-hover);
+  border-color: var(--btn-border);
+}
+
+.btn-secondary:active:not(:disabled) {
+  background: var(--btn-active);
 }
 
 .sidebar .btn-secondary:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--btn-hover);
 }
 
 .btn-link,
 .btn-ghost {
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--accent-ink);
-  height: auto;
-  min-height: 32px;
-  padding: 4px 10px;
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
+  color: var(--btn-ink);
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
   font-size: var(--text-meta-size);
   font-weight: 500;
 }
 
 .btn-link:hover:not(:disabled),
 .btn-ghost:hover:not(:disabled) {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  background: var(--btn-hover);
+  color: var(--btn-ink);
   text-decoration: none;
 }
 
@@ -459,33 +469,33 @@ textarea {
 }
 
 .btn-sm {
-  height: 36px;
-  min-height: 36px;
-  padding: 0 var(--space-3);
+  height: 34px;
+  min-height: 34px;
+  padding: 0 12px;
   font-size: var(--text-meta-size);
 }
 
 .btn-xs {
-  height: 32px;
-  min-height: 32px;
-  padding: 0 10px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 9px;
   font-size: var(--text-meta-size);
 }
 
 .btn-icon {
-  width: 40px;
-  min-width: 40px;
+  width: 38px;
+  min-width: 38px;
   padding: 0;
 }
 
 .btn-sm.btn-icon {
-  width: 36px;
-  min-width: 36px;
+  width: 34px;
+  min-width: 34px;
 }
 
 .btn-xs.btn-icon {
-  width: 32px;
-  min-width: 32px;
+  width: 30px;
+  min-width: 30px;
 }
 
 /* ==========================================================================
@@ -679,10 +689,10 @@ textarea {
   gap: var(--space-2);
   padding: 8px 12px;
   min-height: 36px;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
+  background: var(--btn-bg);
+  color: var(--btn-ink);
   font-size: var(--text-body-size);
   font-weight: 500;
   text-align: left;
@@ -691,7 +701,7 @@ textarea {
 }
 
 .overflow-menu-item:hover:not(:disabled) {
-  background: var(--bg-sidebar);
+  background: var(--btn-hover);
 }
 
 .overflow-menu-item:disabled {
@@ -701,10 +711,11 @@ textarea {
 
 .overflow-menu-item--danger {
   color: var(--danger-ink);
+  background: var(--danger-soft);
 }
 
 .overflow-menu-item--danger:hover:not(:disabled) {
-  background: var(--danger-soft);
+  filter: brightness(0.96);
 }
 
 .overflow-menu-divider {
@@ -1467,16 +1478,16 @@ textarea {
   border-radius: var(--radius-sm);
   background: var(--surface-inset);
   border: 1px solid var(--border);
-  gap: 2px;
+  gap: 3px;
 }
 
 .segmented-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 4px 12px;
-  border: none;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: var(--text-2);
@@ -1489,14 +1500,15 @@ textarea {
 }
 
 .segmented-btn:hover {
-  color: var(--text);
+  color: var(--btn-ink);
+  background: var(--btn-bg);
 }
 
 .segmented-btn--active {
-  background: var(--surface);
-  color: var(--text);
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-border);
+  color: var(--btn-primary-ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(43, 29, 20, 0.08);
 }
 
 .provider-tabs {
@@ -1869,21 +1881,23 @@ textarea {
   height: 28px;
   padding: 0;
   border-radius: 50%;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
   box-shadow: var(--shadow-popover);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition:
+    background-color var(--duration-base) var(--ease-out),
     border-color var(--duration-base) var(--ease-out),
     transform var(--duration-fast) var(--ease-out);
 }
 
 .ai-dot-btn:hover,
 .ai-dot-btn--open {
-  border-color: var(--accent);
+  background: var(--btn-hover);
+  border-color: var(--btn-primary-border);
 }
 
 .ai-dot-btn--sm {
@@ -2038,13 +2052,18 @@ textarea {
   height: 36px;
   min-width: 36px;
   border-radius: var(--radius-sm);
-  border: none;
-  background: var(--accent);
-  color: var(--on-accent);
+  border: 1px solid var(--btn-primary-border);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.ai-chat-send-btn:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
 }
 
 .ai-chat-send-btn:disabled {

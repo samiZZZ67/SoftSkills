@@ -48,7 +48,6 @@ export function CourseScheduleCard({
   onChangeDayNumberingMode,
 }: CourseScheduleCardProps) {
   const [isOpen, setIsOpen] = useState(true);
-
   const saveDisabled = isLocked || isSaving || !isDirty;
 
   return (
@@ -66,8 +65,6 @@ export function CourseScheduleCard({
               Study Plan &amp; Schedule
             </h2>
             <p className="panel-subtitle">
-              <span className="mono">{course.original_filename}</span>
-              {' · '}
               <span className="tabular">
                 p.{startPage}-{endPage}/{course.total_pages} · {totalDays}d
               </span>
@@ -78,14 +75,14 @@ export function CourseScheduleCard({
 
           <div className="accordion-trigger-right">
             {isDirty ? (
-              <span className="status-chip status-chip--warning">
+              <span className="status-chip status-chip--warning" title="Unsaved edits">
                 <span className="status-dot" aria-hidden="true" />
-                <span>Unsaved edits</span>
+                <span>Edited</span>
               </span>
             ) : (
-              <span className="status-chip status-chip--success">
+              <span className="status-chip status-chip--success" title="Saved">
                 <span className="status-dot" aria-hidden="true" />
-                <span>Synced</span>
+                <span>Saved</span>
               </span>
             )}
             <ChevronDown
@@ -99,23 +96,19 @@ export function CourseScheduleCard({
         <div className="accordion-actions">
           <button
             type="submit"
-            className={`btn btn-sm ${isDirty ? 'btn-primary' : 'btn-secondary'}`}
+            className={`btn btn-sm btn-icon ${isDirty ? 'btn-primary' : 'btn-secondary'}`}
             disabled={saveDisabled}
             aria-busy={isSaving}
-            title={
-              isDirty
-                ? 'Save course parameters and Telegram routing'
-                : 'No unsaved changes'
-            }
+            aria-label="Save study plan"
+            title={isDirty ? 'Save changes' : 'Saved'}
           >
             {isSaving ? (
-              <Loader2 size={14} className="spin" aria-hidden="true" />
+              <Loader2 size={15} className="spin" aria-hidden="true" />
             ) : isDirty ? (
-              <Save size={14} aria-hidden="true" />
+              <Save size={15} aria-hidden="true" />
             ) : (
-              <Check size={14} aria-hidden="true" />
+              <Check size={15} aria-hidden="true" />
             )}
-            <span>{isSaving ? 'Saving...' : 'Save'}</span>
           </button>
         </div>
       </div>
@@ -125,7 +118,7 @@ export function CourseScheduleCard({
           <div className="form-grid form-grid--four">
             <div className="field">
               <label htmlFor="cfg-course-name" className="field-label">
-                Course Name
+                Name
               </label>
               <input
                 id="cfg-course-name"
@@ -139,11 +132,7 @@ export function CourseScheduleCard({
             </div>
 
             <div className="field">
-              <label
-                htmlFor="cfg-start-page"
-                className="field-label"
-                title={`First PDF page to include (1-${course.total_pages})`}
-              >
+              <label htmlFor="cfg-start-page" className="field-label">
                 Start Page
               </label>
               <input
@@ -160,11 +149,7 @@ export function CourseScheduleCard({
             </div>
 
             <div className="field">
-              <label
-                htmlFor="cfg-end-page"
-                className="field-label"
-                title={`Last page to include (max ${course.total_pages})`}
-              >
+              <label htmlFor="cfg-end-page" className="field-label">
                 End Page (/{course.total_pages})
               </label>
               <input
@@ -181,12 +166,8 @@ export function CourseScheduleCard({
             </div>
 
             <div className="field">
-              <label
-                htmlFor="cfg-total-days"
-                className="field-label"
-                title="Total number of daily study modules"
-              >
-                Study Days
+              <label htmlFor="cfg-total-days" className="field-label">
+                Days
               </label>
               <input
                 id="cfg-total-days"
@@ -202,12 +183,8 @@ export function CourseScheduleCard({
             </div>
 
             <div className="field">
-              <label
-                htmlFor="cfg-next-date"
-                className="field-label"
-                title="Scheduled calendar date for next pending lesson"
-              >
-                Scheduled Date
+              <label htmlFor="cfg-next-date" className="field-label">
+                Date
               </label>
               <input
                 id="cfg-next-date"
@@ -220,12 +197,8 @@ export function CourseScheduleCard({
             </div>
 
             <div className="field">
-              <label
-                htmlFor="cfg-send-time"
-                className="field-label"
-                title="24-hour daily delivery time"
-              >
-                Delivery Time
+              <label htmlFor="cfg-send-time" className="field-label">
+                Time
               </label>
               <input
                 id="cfg-send-time"
@@ -239,11 +212,7 @@ export function CourseScheduleCard({
             </div>
 
             <div className="field">
-              <label
-                htmlFor="cfg-timezone"
-                className="field-label"
-                title="IANA timezone identifier (e.g., UTC, Africa/Nairobi)"
-              >
+              <label htmlFor="cfg-timezone" className="field-label">
                 Timezone
               </label>
               <input
@@ -258,12 +227,8 @@ export function CourseScheduleCard({
             </div>
 
             <div className="field">
-              <label
-                htmlFor="cfg-numbering"
-                className="field-label"
-                title="Markdown filename numbering mode"
-              >
-                File Numbering
+              <label htmlFor="cfg-numbering" className="field-label">
+                Numbering
               </label>
               <select
                 id="cfg-numbering"

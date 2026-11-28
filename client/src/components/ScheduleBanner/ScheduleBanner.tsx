@@ -3,6 +3,7 @@ import {
   BookOpenCheck,
   Calendar,
   CalendarClock,
+  Check,
   Clock,
   FileText,
   Loader2,
@@ -13,6 +14,7 @@ import {
   Send,
   Timer,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { PendingCourseAction } from '../../hooks/useCourseWorkspace';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
@@ -48,7 +50,7 @@ interface ScheduleBannerProps {
 
 function formatNextStripDate(iso: string | null | undefined, timeZone: string): string {
   if (!iso || !Number.isFinite(Date.parse(iso))) {
-    return 'Not scheduled';
+    return '—';
   }
   const date = new Date(iso);
   try {
@@ -236,7 +238,6 @@ export function ScheduleBanner({
     onDeleteCourse();
   }
 
-  // Determine the ONE Primary CTA per view ("Send Day N", or "Start" / "Generate & Start" when draft/ready/error)
   function renderPrimaryAction(fullWidthMobile = false) {
     if (canStart) {
       return (
@@ -245,6 +246,8 @@ export function ScheduleBanner({
           className={`btn btn-primary ${fullWidthMobile ? '' : 'btn-primary--desktop'}`}
           disabled={isActionPending || isGenerating}
           aria-busy={pendingAction === 'start'}
+          aria-label={lessonCount > 0 ? 'Start course schedule' : 'Generate and start course'}
+          title={lessonCount > 0 ? 'Start schedule' : 'Generate lessons & start'}
           onClick={() => onStart(sendFirstNow, false)}
         >
           {pendingAction === 'start' ? (
@@ -252,13 +255,7 @@ export function ScheduleBanner({
           ) : (
             <Play size={15} aria-hidden="true" />
           )}
-          <span>
-            {pendingAction === 'start'
-              ? 'Starting...'
-              : lessonCount > 0
-                ? 'Start'
-                : 'Generate & Start'}
-          </span>
+          <span>{lessonCount > 0 ? 'Start' : 'Generate'}</span>
         </button>
       );
     }
@@ -268,14 +265,14 @@ export function ScheduleBanner({
       course.next_due_day !== null;
     const primaryLabel =
       pendingAction === 'send-day'
-        ? 'Sending...'
+        ? '...'
         : course.status === 'completed'
-          ? 'All lessons sent'
+          ? 'Done'
           : course.status === 'generating'
-            ? 'Generating...'
+            ? '...'
             : course.next_due_day !== null
-              ? `Send Day ${course.next_due_day}`
-              : 'Send Day';
+              ? `D${course.next_due_day}`
+              : '—';
 
     return (
       <button
@@ -283,30 +280,35 @@ export function ScheduleBanner({
         className={`btn btn-primary ${fullWidthMobile ? '' : 'btn-primary--desktop'}`}
         disabled={isActionPending || !canSendDueDay}
         aria-busy={pendingAction === 'send-day'}
+        aria-label={
+          canSendDueDay
+            ? `Send Day ${course.next_due_day} now`
+            : 'No due lesson to send'
+        }
+        title={
+          canSendDueDay
+            ? `Send Day ${course.next_due_day} now`
+            : 'No pending day'
+        }
         onClick={() => {
           if (course.next_due_day !== null) {
             onSendDueDayNow(course.next_due_day);
           }
         }}
-        title={
-          canSendDueDay
-            ? `Deliver Day ${course.next_due_day} now and advance schedule`
-            : 'No pending day is queued to send'
-        }
       >
         {pendingAction === 'send-day' || isGenerating ? (
           <Loader2 size={15} className="spin" aria-hidden="true" />
         ) : (
           <Send size={15} aria-hidden="true" />
         )}
-        <span>{primaryLabel}</span>
+        <span className="tabular">{primaryLabel}</span>
       </button>
     );
   }
 
   return (
     <>
-      <section className="card course-header-card" aria-label="Course schedule and controls">
+      <section className="card course-header-card" aria-label="Course header">
         <div className="course-header-top">
           <div className="course-header-identity">
             <div className="course-header-title-row">
@@ -315,45 +317,43 @@ export function ScheduleBanner({
             </div>
 
             <div className="course-meta-list">
-              <span className="course-meta-item" title="Selected pages">
+              <span className="course-meta-item" title="Pages">
                 <FileText size={14} aria-hidden="true" />
                 <span>
                   p.{course.start_page}-{course.end_page}/{course.total_pages}
                 </span>
               </span>
 
-              <span className="course-meta-item" title="Study plan duration">
+              <span className="course-meta-item" title="Study days">
                 <Calendar size={14} aria-hidden="true" />
-                <span>{course.total_days}d plan</span>
+                <span>{course.total_days}d</span>
               </span>
 
-              <span className="course-meta-item" title="Delivered lessons">
+              <span className="course-meta-item" title="Delivered">
                 <Send size={14} aria-hidden="true" />
                 <span>
-                  {deliveredCount}/{lessonCount || course.total_days} sent
+                  {deliveredCount}/{lessonCount || course.total_days}
                 </span>
               </span>
 
-              <span className="course-meta-item" title="Daily delivery time and timezone">
+              <span className="course-meta-item" title="Daily schedule">
                 <Clock size={14} aria-hidden="true" />
                 <span>
                   <span className="mono">{course.daily_send_time}</span> {course.timezone}
                 </span>
               </span>
 
-              <span className="course-meta-item" title="Course reading progress">
+              <span className="course-meta-item" title="Reading progress">
                 <BookOpenCheck size={14} aria-hidden="true" />
-                <span>{readPct}% read</span>
+                <span>{readPct}%</span>
               </span>
 
-              <span className="course-meta-item" title="Total accumulated reading time">
-                <Timer size={14} aria-hidden="true" />
-                {totalSecs > 0 ? (
+              {totalSecs > 0 && (
+                <span className="course-meta-item" title="Reading time">
+                  <Timer size={14} aria-hidden="true" />
                   <span className="mono">{formatHoursMinutes(totalSecs)}</span>
-                ) : (
-                  <span>No reading time yet</span>
-                )}
-              </span>
+                </span>
+              )}
             </div>
           </div>
 
@@ -361,7 +361,7 @@ export function ScheduleBanner({
             {canStart && (
               <label
                 className="checkbox-inline checkbox-inline--desktop"
-                title="Deliver Day 1 immediately after generation"
+                title="Send Day 1 immediately after start"
               >
                 <input
                   type="checkbox"
@@ -369,7 +369,7 @@ export function ScheduleBanner({
                   disabled={isActionPending || isGenerating}
                   onChange={(e) => setSendFirstNow(e.target.checked)}
                 />
-                <span>Send D1 now</span>
+                <span>D1</span>
               </label>
             )}
 
@@ -378,77 +378,79 @@ export function ScheduleBanner({
             {canStart && lessonCount > 0 && (
               <button
                 type="button"
-                className="btn btn-secondary btn-secondary--desktop"
+                className="btn btn-secondary btn-icon btn-secondary--desktop"
                 disabled={isActionPending || isGenerating}
                 aria-busy={pendingAction === 'rebuild'}
                 onClick={() => onStart(sendFirstNow, true)}
-                title="Rebuild study plan and regenerate pending lessons"
+                aria-label="Rebuild lessons"
+                title="Rebuild lessons"
               >
                 <RefreshCw
                   size={15}
                   className={pendingAction === 'rebuild' ? 'spin' : undefined}
                   aria-hidden="true"
                 />
-                <span>{pendingAction === 'rebuild' ? 'Rebuilding...' : 'Rebuild'}</span>
               </button>
             )}
 
             {course.status === 'active' && (
               <button
                 type="button"
-                className="btn btn-secondary btn-secondary--desktop"
+                className="btn btn-secondary btn-icon btn-secondary--desktop"
                 disabled={isActionPending}
                 aria-busy={pendingAction === 'pause'}
                 onClick={onPause}
+                aria-label="Pause delivery"
+                title="Pause"
               >
                 {pendingAction === 'pause' ? (
                   <Loader2 size={15} className="spin" aria-hidden="true" />
                 ) : (
                   <Pause size={15} aria-hidden="true" />
                 )}
-                <span>{pendingAction === 'pause' ? 'Pausing...' : 'Pause'}</span>
               </button>
             )}
 
             {course.status === 'paused' && (
               <button
                 type="button"
-                className="btn btn-secondary btn-secondary--desktop"
+                className="btn btn-secondary btn-icon btn-secondary--desktop"
                 disabled={isActionPending}
                 aria-busy={pendingAction === 'resume'}
                 onClick={onResume}
+                aria-label="Resume delivery"
+                title="Resume"
               >
                 {pendingAction === 'resume' ? (
                   <Loader2 size={15} className="spin" aria-hidden="true" />
                 ) : (
                   <Play size={15} aria-hidden="true" />
                 )}
-                <span>{pendingAction === 'resume' ? 'Resuming...' : 'Resume'}</span>
               </button>
             )}
 
             {course.status !== 'completed' && (
               <button
                 type="button"
-                className="btn btn-secondary btn-secondary--desktop"
+                className="btn btn-secondary btn-icon btn-secondary--desktop"
                 disabled={isActionPending || isGenerating}
                 onClick={() => setIsEditingSchedule((v) => !v)}
                 aria-expanded={isEditingSchedule}
-                title="Edit or override next scheduled delivery date and time"
+                aria-label={isEditingSchedule ? 'Close schedule override' : 'Override schedule'}
+                title={isEditingSchedule ? 'Close' : 'Schedule override'}
               >
                 <CalendarClock size={15} aria-hidden="true" />
-                <span>{isEditingSchedule ? 'Close' : 'Schedule'}</span>
               </button>
             )}
 
-            {/* Overflow menu ("⋯") — holds Delete on desktop and all secondary actions on <640px */}
             <div className="overflow-menu-wrap" ref={menuWrapRef}>
               <button
                 type="button"
                 className="btn btn-secondary btn-icon"
                 aria-haspopup="menu"
                 aria-expanded={isMenuOpen}
-                aria-label="More course actions"
+                aria-label="More actions"
+                title="More actions"
                 onClick={() => setIsMenuOpen((v) => !v)}
               >
                 <MoreHorizontal size={17} aria-hidden="true" />
@@ -469,7 +471,7 @@ export function ScheduleBanner({
                       }}
                     >
                       <Send size={15} aria-hidden="true" />
-                      <span>{sendFirstNow ? '✓ Send D1 immediately' : 'Send D1 immediately'}</span>
+                      <span>{sendFirstNow ? '✓ Send D1 now' : 'Send D1 now'}</span>
                     </button>
                   )}
 
@@ -485,7 +487,7 @@ export function ScheduleBanner({
                       }}
                     >
                       <RefreshCw size={15} aria-hidden="true" />
-                      <span>Rebuild study plan</span>
+                      <span>Rebuild</span>
                     </button>
                   )}
 
@@ -501,7 +503,7 @@ export function ScheduleBanner({
                       }}
                     >
                       <Pause size={15} aria-hidden="true" />
-                      <span>Pause course</span>
+                      <span>Pause</span>
                     </button>
                   )}
 
@@ -517,7 +519,7 @@ export function ScheduleBanner({
                       }}
                     >
                       <Play size={15} aria-hidden="true" />
-                      <span>Resume course</span>
+                      <span>Resume</span>
                     </button>
                   )}
 
@@ -533,7 +535,7 @@ export function ScheduleBanner({
                       }}
                     >
                       <CalendarClock size={15} aria-hidden="true" />
-                      <span>{isEditingSchedule ? 'Close schedule' : 'Schedule override'}</span>
+                      <span>Schedule</span>
                     </button>
                   )}
 
@@ -550,7 +552,7 @@ export function ScheduleBanner({
                     }}
                   >
                     <Trash2 size={15} aria-hidden="true" />
-                    <span>Delete course…</span>
+                    <span>Delete</span>
                   </button>
                 </div>
               )}
@@ -565,7 +567,7 @@ export function ScheduleBanner({
               <span className="next-strip-label">
                 <Clock size={15} aria-hidden="true" />
                 <span>
-                  {course.next_due_day !== null ? `Next: Day ${course.next_due_day}` : 'Next delivery'}
+                  {course.next_due_day !== null ? `Day ${course.next_due_day}` : 'Next'}
                   {course.next_delivery_at
                     ? ` · ${formatNextStripDate(course.next_delivery_at, course.timezone)}`
                     : ''}
@@ -577,7 +579,6 @@ export function ScheduleBanner({
                   <span
                     className={`countdown-pill ${countdown.isDue ? 'countdown-pill--due' : ''}`}
                     aria-hidden="true"
-                    title="Countdown until next scheduled lesson"
                   >
                     {course.status === 'paused' ? `Paused · ${countdown.label}` : countdown.label}
                   </span>
@@ -593,11 +594,13 @@ export function ScheduleBanner({
             {!isEditingSchedule && (
               <button
                 type="button"
-                className="btn btn-link"
+                className="btn btn-secondary btn-xs btn-icon"
                 disabled={isActionPending || isGenerating}
                 onClick={() => setIsEditingSchedule(true)}
+                aria-label="Override delivery time"
+                title="Override time"
               >
-                Override time
+                <CalendarClock size={14} aria-hidden="true" />
               </button>
             )}
           </div>
@@ -607,7 +610,7 @@ export function ScheduleBanner({
           <form className="schedule-override-box" onSubmit={handleApplySchedule}>
             <div className="field">
               <label htmlFor="ovr-date" className="field-label">
-                Next Date
+                Date
               </label>
               <input
                 id="ovr-date"
@@ -622,7 +625,7 @@ export function ScheduleBanner({
 
             <div className="field">
               <label htmlFor="ovr-time" className="field-label">
-                Time (24h)
+                Time
               </label>
               <input
                 id="ovr-time"
@@ -652,7 +655,7 @@ export function ScheduleBanner({
 
             <div className="field">
               <label htmlFor="ovr-day" className="field-label">
-                Due Day
+                Day
               </label>
               <input
                 id="ovr-day"
@@ -670,22 +673,27 @@ export function ScheduleBanner({
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <button
                 type="submit"
-                className="btn btn-primary btn-sm"
+                className="btn btn-primary btn-sm btn-icon"
                 disabled={isActionPending}
                 aria-busy={pendingAction === 'schedule'}
+                aria-label="Apply schedule"
+                title="Apply"
               >
                 {pendingAction === 'schedule' ? (
                   <Loader2 size={14} className="spin" aria-hidden="true" />
-                ) : null}
-                <span>{pendingAction === 'schedule' ? 'Saving...' : 'Apply'}</span>
+                ) : (
+                  <Check size={14} aria-hidden="true" />
+                )}
               </button>
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="btn btn-secondary btn-sm btn-icon"
                 disabled={isActionPending}
                 onClick={() => setIsEditingSchedule(false)}
+                aria-label="Cancel schedule override"
+                title="Cancel"
               >
-                Cancel
+                <X size={14} aria-hidden="true" />
               </button>
             </div>
           </form>
@@ -695,7 +703,7 @@ export function ScheduleBanner({
           <div className="alert alert--info" role="status" aria-live="polite">
             <div className="alert-content">
               <Loader2 size={15} className="spin" aria-hidden="true" />
-              <span>{course.generation_progress || 'Generating daily lessons...'}</span>
+              <span>{course.generation_progress || 'Generating...'}</span>
             </div>
           </div>
         )}
@@ -708,11 +716,11 @@ export function ScheduleBanner({
       </section>
 
       {/* Sticky mobile primary action bar (<640px) */}
-      <div className="mobile-sticky-cta" aria-label="Quick primary action">
+      <div className="mobile-sticky-cta" aria-label="Primary action">
         {renderPrimaryAction(true)}
       </div>
 
-      {/* Labelled accessible Confirm Delete Dialog (danger styling ONLY inside dialog) */}
+      {/* Confirm Delete Dialog */}
       {isDeleteDialogOpen && (
         <div
           className="modal-backdrop"
@@ -737,19 +745,20 @@ export function ScheduleBanner({
             </div>
             <div className="modal-body">
               <p id="delete-course-dialog-desc" style={{ margin: 0, color: 'var(--text-2)' }}>
-                This will permanently remove <strong style={{ color: 'var(--text)' }}>{course.name}</strong>,
-                all generated Markdown lessons, reading progress, and delivery history. This action cannot be undone.
+                Remove <strong style={{ color: 'var(--text)' }}>{course.name}</strong> and its lessons?
               </p>
             </div>
             <div className="modal-footer">
               <button
                 ref={cancelDeleteRef}
                 type="button"
-                className="btn btn-secondary"
+                className="btn btn-secondary btn-icon"
                 disabled={pendingAction === 'delete'}
                 onClick={() => setIsDeleteDialogOpen(false)}
+                aria-label="Cancel"
+                title="Cancel"
               >
-                Cancel
+                <X size={16} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -763,7 +772,7 @@ export function ScheduleBanner({
                 ) : (
                   <Trash2 size={15} aria-hidden="true" />
                 )}
-                <span>{pendingAction === 'delete' ? 'Deleting...' : 'Delete course'}</span>
+                <span>Delete</span>
               </button>
             </div>
           </div>

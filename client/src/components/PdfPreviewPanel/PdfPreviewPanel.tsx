@@ -3,7 +3,6 @@ import {
   Clock,
   Download,
   ExternalLink,
-  FileText,
   Maximize2,
   Minimize2,
   Pause,
@@ -103,9 +102,7 @@ export function PdfPreviewPanel({
       } catch (err) {
         if (signal?.aborted) return;
         setError(
-          err instanceof Error
-            ? err.message
-            : 'Failed to load original PDF preview.'
+          err instanceof Error ? err.message : 'Failed to load PDF preview.'
         );
       } finally {
         if (!signal?.aborted) {
@@ -282,92 +279,58 @@ export function PdfPreviewPanel({
       className={`${embedded ? 'pdf-preview-embedded' : 'panel'} ${
         isExpanded ? 'pdf-preview-panel--expanded' : ''
       }`}
-      aria-labelledby="pdf-preview-heading"
+      aria-label="PDF viewer"
     >
       <div className={embedded ? 'pdf-embedded-toolbar' : 'panel-header'}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-          {!embedded && (
-            <FileText
-              size={16}
-              aria-hidden="true"
-              style={{ color: 'var(--accent-ink)', flexShrink: 0 }}
-            />
+        <span
+          className={`status-chip mono ${
+            isTrackingActive ? 'status-chip--success' : 'status-chip--warning'
+          }`}
+          title={isTrackingActive ? 'Tracking' : 'Paused'}
+        >
+          {isTrackingActive ? (
+            <Clock size={12} aria-hidden="true" />
+          ) : (
+            <Pause size={12} aria-hidden="true" />
           )}
-          <div style={{ minWidth: 0 }}>
-            {!embedded && (
-              <h2 id="pdf-preview-heading" className="panel-title">
-                Original PDF Preview
-              </h2>
-            )}
-            <p
-              id={embedded ? 'pdf-preview-heading' : undefined}
-              className="panel-subtitle"
-            >
-              <span className="mono">{course.original_filename}</span>
-              {' · '}
-              <span className="tabular">
-                {course.total_pages} pages · Selected p.{course.start_page}-{course.end_page}
-              </span>
-            </p>
-          </div>
-        </div>
+          <span>{formatLiveReadingClock(pdfSeconds)}</span>
+        </span>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <span
-            className={`status-chip mono ${
-              isTrackingActive ? 'status-chip--success' : 'status-chip--warning'
-            }`}
-            title={
-              isTrackingActive
-                ? 'Actively tracking original PDF reading time'
-                : 'Paused when tab is hidden, window is unfocused, or inactive'
-            }
-          >
-            {isTrackingActive ? (
-              <Clock size={12} aria-hidden="true" />
-            ) : (
-              <Pause size={12} aria-hidden="true" />
-            )}
-            <span>
-              {isTrackingActive ? 'Tracking' : 'Paused'} ·{' '}
-              {formatLiveReadingClock(pdfSeconds)}
-            </span>
-          </span>
-
           <a
-            className="btn btn-secondary btn-xs"
+            className="btn btn-secondary btn-xs btn-icon"
             href={viewerHref}
             target="_blank"
             rel="noopener noreferrer"
-            title="Open original PDF in a new browser tab"
+            aria-label="Open PDF in new tab"
+            title="Open in new tab"
           >
-            <ExternalLink size={13} aria-hidden="true" />
-            <span>Open Tab</span>
+            <ExternalLink size={14} aria-hidden="true" />
           </a>
 
           <a
-            className="btn btn-secondary btn-xs"
+            className="btn btn-secondary btn-xs btn-icon"
             href={viewerHref}
             download={course.original_filename}
-            title={`Download ${course.original_filename}`}
+            aria-label={`Download ${course.original_filename}`}
+            title="Download PDF"
           >
-            <Download size={13} aria-hidden="true" />
-            <span>Download</span>
+            <Download size={14} aria-hidden="true" />
           </a>
 
           <button
             type="button"
-            className="btn btn-secondary btn-xs"
+            className="btn btn-secondary btn-xs btn-icon"
             aria-pressed={isExpanded}
             onClick={() => setIsExpanded((v) => !v)}
-            title={isExpanded ? 'Exit full screen PDF preview' : 'Expand PDF preview'}
+            aria-label={isExpanded ? 'Collapse PDF preview' : 'Expand PDF preview'}
+            title={isExpanded ? 'Collapse' : 'Expand'}
           >
             {isExpanded ? (
-              <Minimize2 size={13} aria-hidden="true" />
+              <Minimize2 size={14} aria-hidden="true" />
             ) : (
-              <Maximize2 size={13} aria-hidden="true" />
+              <Maximize2 size={14} aria-hidden="true" />
             )}
-            <span>{isExpanded ? 'Collapse' : 'Expand'}</span>
           </button>
         </div>
       </div>
@@ -378,7 +341,7 @@ export function PdfPreviewPanel({
             className="pdf-preview-loading"
             role="status"
             aria-busy="true"
-            aria-label="Loading original PDF"
+            aria-label="Loading PDF"
           >
             <div className="skeleton-block" style={{ height: '24px', width: '42%' }} />
             <div className="skeleton-block" style={{ flex: 1, minHeight: '420px' }} />
@@ -389,11 +352,12 @@ export function PdfPreviewPanel({
               <span>{error}</span>
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="btn btn-secondary btn-sm btn-icon"
                 onClick={() => void loadPdf(undefined, true)}
+                aria-label="Retry loading PDF"
+                title="Retry"
               >
                 <RefreshCw size={14} aria-hidden="true" />
-                <span>Retry</span>
               </button>
             </div>
           </div>
@@ -402,7 +366,7 @@ export function PdfPreviewPanel({
             ref={iframeRef}
             className="pdf-preview-frame"
             src={blobUrl}
-            title={`Original PDF preview: ${course.original_filename}`}
+            title={`PDF preview: ${course.original_filename}`}
           />
         ) : null}
       </div>

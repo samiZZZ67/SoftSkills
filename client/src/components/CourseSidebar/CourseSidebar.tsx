@@ -1,4 +1,4 @@
-import { FileText, Plus, X } from 'lucide-react';
+import { FileText, Upload, X } from 'lucide-react';
 import type { Course } from '../../types/course';
 import { CourseStatusBadge } from '../StatusBadge/StatusBadge';
 
@@ -39,25 +39,27 @@ export function CourseSidebar({
       <aside
         id="course-sidebar"
         className={`sidebar ${mobileOpen ? 'sidebar--open' : ''}`}
-        aria-label="Uploaded courses"
+        aria-label="Courses"
       >
         <div className="sidebar-header">
           <h2 className="sidebar-label">Courses</h2>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="btn btn-secondary btn-sm btn-icon"
               onClick={onOpenUpload}
+              aria-label="Upload course"
+              title="Upload course (.pdf / .md)"
             >
-              <Plus size={15} aria-hidden="true" />
-              <span>Upload</span>
+              <Upload size={15} aria-hidden="true" />
             </button>
             {onCloseMobile && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm btn-icon sidebar-close-btn"
                 onClick={onCloseMobile}
-                aria-label="Close course navigation"
+                aria-label="Close courses"
+                title="Close"
               >
                 <X size={16} aria-hidden="true" />
               </button>
@@ -67,7 +69,7 @@ export function CourseSidebar({
 
         <div className="sidebar-list">
           {isLoading ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }} aria-label="Loading courses">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} aria-label="Loading courses">
               {[0, 1, 2].map((item) => (
                 <div key={item} className="course-card" aria-hidden="true">
                   <div className="skeleton-block" style={{ height: '18px', width: '78%' }} />
@@ -81,17 +83,15 @@ export function CourseSidebar({
               <div className="empty-state-icon" aria-hidden="true">
                 <FileText size={20} />
               </div>
-              <p className="empty-state-title">No courses yet</p>
-              <p className="empty-state-desc">
-                Upload a course PDF or Markdown file to plan daily Telegram lessons.
-              </p>
+              <p className="empty-state-title">No courses</p>
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="btn btn-primary btn-sm btn-icon"
                 onClick={onOpenUpload}
+                aria-label="Upload course"
+                title="Upload course"
               >
-                <Plus size={14} aria-hidden="true" />
-                <span>Upload course</span>
+                <Upload size={15} aria-hidden="true" />
               </button>
             </div>
           ) : (
@@ -127,7 +127,7 @@ export function CourseSidebar({
 
                   <div
                     className="course-card-progress"
-                    title={`${progressPct}% of lessons read`}
+                    title={`${progressPct}% read`}
                   >
                     <div
                       className="progress-track"

@@ -375,36 +375,31 @@ export function LessonPreviewModal({
                 }
                 void onFlushReadingRef.current?.(lesson.id, false);
               }}
-              title={
-                isCompleted
-                  ? 'Lesson marked as read (click to reset)'
-                  : 'Mark lesson as 100% read'
-              }
+              title={isCompleted ? 'Reset read status' : 'Mark 100% read'}
             >
-              <Check size={12} aria-hidden="true" />
-              <span>{isCompleted ? 'Read (100%)' : `${liveProgress}% Read`}</span>
+              <Check size={13} aria-hidden="true" />
+              <span>{isCompleted ? '100%' : `${liveProgress}%`}</span>
             </button>
 
             <button
               type="button"
-              className="btn btn-secondary btn-xs"
-              aria-label={isExpanded ? 'Collapse Markdown reader' : 'Expand Markdown reader'}
+              className="btn btn-secondary btn-xs btn-icon"
+              aria-label={isExpanded ? 'Collapse reader' : 'Expand reader'}
               aria-pressed={isExpanded}
-              title={isExpanded ? 'Collapse view' : 'Expand to full screen'}
+              title={isExpanded ? 'Collapse' : 'Expand'}
               onClick={() => setIsExpanded((v) => !v)}
             >
               {isExpanded ? (
-                <Minimize2 size={13} aria-hidden="true" />
+                <Minimize2 size={14} aria-hidden="true" />
               ) : (
-                <Maximize2 size={13} aria-hidden="true" />
+                <Maximize2 size={14} aria-hidden="true" />
               )}
-              <span>{isExpanded ? 'Collapse' : 'Expand'}</span>
             </button>
             <button
               ref={closeBtnRef}
               type="button"
-              className="btn btn-ghost btn-xs btn-icon"
-              aria-label="Close lesson preview"
+              className="btn btn-secondary btn-xs btn-icon"
+              aria-label="Close"
               title="Close"
               onClick={onClose}
             >
@@ -468,55 +463,51 @@ export function LessonPreviewModal({
         </div>
 
         <div className="modal-footer" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             {onSelectLesson && (prevLesson || nextLesson) && (
               <>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
+                  className="btn btn-secondary btn-sm btn-icon"
                   disabled={!prevLesson}
                   onClick={() => prevLesson && onSelectLesson(prevLesson)}
-                  title={prevLesson ? `Previous: Day ${prevLesson.study_day}` : undefined}
+                  aria-label={prevLesson ? `Previous: Day ${prevLesson.study_day}` : 'Previous lesson'}
+                  title={prevLesson ? `Day ${prevLesson.study_day}` : 'Previous'}
                 >
-                  <ChevronLeft size={14} aria-hidden="true" />
-                  <span>Prev</span>
+                  <ChevronLeft size={15} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
+                  className="btn btn-secondary btn-sm btn-icon"
                   disabled={!nextLesson}
                   onClick={() => nextLesson && onSelectLesson(nextLesson)}
-                  title={nextLesson ? `Next: Day ${nextLesson.study_day}` : undefined}
+                  aria-label={nextLesson ? `Next: Day ${nextLesson.study_day}` : 'Next lesson'}
+                  title={nextLesson ? `Day ${nextLesson.study_day}` : 'Next'}
                 >
-                  <span>Next</span>
-                  <ChevronRight size={14} aria-hidden="true" />
+                  <ChevronRight size={15} aria-hidden="true" />
                 </button>
               </>
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <a
-              className="btn btn-secondary btn-sm"
+              className="btn btn-secondary btn-sm btn-icon"
               href={api.getLessonMarkdownUrl(lesson.id)}
               download={lesson.filename}
-              style={{ textDecoration: 'none' }}
+              aria-label={`Download ${lesson.filename}`}
+              title="Download Markdown"
             >
-              <Download size={14} aria-hidden="true" />
-              <span>Download</span>
+              <Download size={15} aria-hidden="true" />
             </a>
-            {isExpanded && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setIsExpanded(false)}
-              >
-                <Minimize2 size={13} aria-hidden="true" />
-                <span>Collapse</span>
-              </button>
-            )}
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
-              Close
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm btn-icon"
+              onClick={onClose}
+              aria-label="Close"
+              title="Close"
+            >
+              <X size={15} aria-hidden="true" />
             </button>
           </div>
         </div>

@@ -7,9 +7,9 @@ interface DeliveryHistoryProps {
 
 const TRIGGER_LABELS: Record<DeliveryMode, string> = {
   scheduled: 'Scheduled',
-  manual_override: 'Manual send',
-  manual_resend: 'Manual resend',
-  retry: 'Auto retry',
+  manual_override: 'Manual',
+  manual_resend: 'Resend',
+  retry: 'Retry',
 };
 
 export function DeliveryHistory({ logs }: DeliveryHistoryProps) {
@@ -20,10 +20,7 @@ export function DeliveryHistory({ logs }: DeliveryHistoryProps) {
           <div className="empty-state-icon" aria-hidden="true">
             <History size={20} />
           </div>
-          <h3 className="empty-state-title">No deliveries yet</h3>
-          <p className="empty-state-desc">
-            Scheduled sends and manual resends appear here after your first lesson is delivered to Telegram.
-          </p>
+          <h3 className="empty-state-title">No deliveries</h3>
         </div>
       </section>
     );
@@ -33,7 +30,7 @@ export function DeliveryHistory({ logs }: DeliveryHistoryProps) {
     <section className="panel" aria-labelledby="delivery-history-heading">
       <div className="panel-header">
         <h2 id="delivery-history-heading" className="panel-title">
-          Delivery History ({logs.length})
+          History ({logs.length})
         </h2>
       </div>
 
@@ -44,8 +41,8 @@ export function DeliveryHistory({ logs }: DeliveryHistoryProps) {
               <th scope="col">Time</th>
               <th scope="col">Day</th>
               <th scope="col">File</th>
-              <th scope="col">Target Chat / Thread</th>
-              <th scope="col">Trigger</th>
+              <th scope="col">Target</th>
+              <th scope="col">Type</th>
               <th scope="col">Outcome</th>
             </tr>
           </thead>

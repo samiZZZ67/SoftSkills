@@ -30,15 +30,12 @@ export function LessonWorkspace({
 }: LessonWorkspaceProps) {
   if (lessons.length === 0) {
     return (
-      <section className="panel" aria-label="Generated lessons">
+      <section className="panel" aria-label="Lessons">
         <div className="empty-state">
           <div className="empty-state-icon" aria-hidden="true">
             <ListChecks size={20} />
           </div>
-          <h3 className="empty-state-title">No daily lessons yet</h3>
-          <p className="empty-state-desc">
-            Click <strong>Generate &amp; Start</strong> in the course header to build your daily Markdown lessons.
-          </p>
+          <h3 className="empty-state-title">No lessons yet</h3>
         </div>
       </section>
     );
@@ -67,8 +64,8 @@ export function LessonWorkspace({
               <th scope="col">Lesson</th>
               <th scope="col" style={{ width: '150px' }}>Topic</th>
               <th scope="col" style={{ width: '132px' }}>Reading</th>
-              <th scope="col" style={{ width: '128px' }}>Status</th>
-              <th scope="col" style={{ width: '164px', textAlign: 'right' }}>Actions</th>
+              <th scope="col" style={{ width: '124px' }}>Status</th>
+              <th scope="col" style={{ width: '120px', textAlign: 'right' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -194,7 +191,7 @@ export function LessonWorkspace({
                               </>
                             ) : (
                               <span style={{ fontSize: '13px', color: 'var(--text-3)' }}>
-                                Not read
+                                —
                               </span>
                             )}
                           </div>
@@ -232,7 +229,7 @@ export function LessonWorkspace({
                   <td
                     title={
                       lesson.delivered_at
-                        ? `Last sent ${new Date(lesson.delivered_at).toLocaleString()}`
+                        ? new Date(lesson.delivered_at).toLocaleString()
                         : undefined
                     }
                   >
@@ -245,7 +242,7 @@ export function LessonWorkspace({
                         <span
                           className="tabular"
                           style={{ fontSize: '12px', color: 'var(--text-2)', fontWeight: 600 }}
-                          title={`Sent ${sentCount} times total`}
+                          title={`Sent ${sentCount} times`}
                         >
                           {sentCount}x
                         </span>
@@ -286,38 +283,34 @@ export function LessonWorkspace({
                       (isRowBusy && busyLesson?.action === 'resend') ? (
                         <button
                           type="button"
-                          className="btn btn-secondary btn-xs"
+                          className="btn btn-secondary btn-xs btn-icon"
                           disabled={!canResend || isSending}
                           aria-busy={isSending}
                           onClick={() => onResend(lesson)}
-                          title={`Manually resend ${lesson.filename} to Telegram`}
+                          title={`Resend ${lesson.filename}`}
                           aria-label={`Resend ${lesson.filename}`}
                         >
                           {isSending ? (
-                            <Loader2 size={13} className="spin" aria-hidden="true" />
+                            <Loader2 size={14} className="spin" aria-hidden="true" />
                           ) : (
-                            <Repeat size={13} aria-hidden="true" />
+                            <Repeat size={14} aria-hidden="true" />
                           )}
-                          <span>{isSending ? 'Sending...' : 'Resend'}</span>
                         </button>
                       ) : (
                         <button
                           type="button"
-                          className="btn btn-secondary btn-xs"
+                          className="btn btn-secondary btn-xs btn-icon"
                           disabled={!canSendFirst}
                           aria-busy={isSending}
                           onClick={() => onSendNow(lesson)}
-                          title={`Send ${lesson.filename} to Telegram now`}
-                          aria-label={`Send ${lesson.filename} now`}
+                          title={lesson.status === 'failed' ? `Retry ${lesson.filename}` : `Send ${lesson.filename}`}
+                          aria-label={lesson.status === 'failed' ? `Retry ${lesson.filename}` : `Send ${lesson.filename}`}
                         >
                           {isSending ? (
-                            <Loader2 size={13} className="spin" aria-hidden="true" />
+                            <Loader2 size={14} className="spin" aria-hidden="true" />
                           ) : (
-                            <Send size={13} aria-hidden="true" />
+                            <Send size={14} aria-hidden="true" />
                           )}
-                          <span>
-                            {isSending ? 'Sending...' : lesson.status === 'failed' ? 'Retry' : 'Send'}
-                          </span>
                         </button>
                       )}
                     </div>

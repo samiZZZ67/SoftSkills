@@ -54,18 +54,18 @@ export function GeminiKeyRow({
         <div style={{ display: 'flex', gap: '6px' }}>
           <button
             type="button"
-            className="btn btn-secondary btn-xs"
+            className="btn btn-secondary btn-xs btn-icon"
             disabled={anyBusy}
             aria-busy={isTesting}
             onClick={() => onTest(item.id)}
             aria-label={`Test ${item.label}`}
+            title="Test key"
           >
             {isTesting ? (
-              <Loader2 size={12} className="spin" aria-hidden="true" />
+              <Loader2 size={13} className="spin" aria-hidden="true" />
             ) : (
-              <RefreshCw size={12} aria-hidden="true" />
+              <RefreshCw size={13} aria-hidden="true" />
             )}
-            <span>{isTesting ? '...' : 'Test'}</span>
           </button>
           <button
             type="button"

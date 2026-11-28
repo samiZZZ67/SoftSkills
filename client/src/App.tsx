@@ -6,13 +6,12 @@ import {
   ChevronDown,
   Clock,
   FileText,
-  FileUp,
   History,
   Info,
   ListChecks,
   Menu,
-  Plus,
   SlidersHorizontal,
+  Upload,
   X,
 } from 'lucide-react';
 import { api } from './api/client';
@@ -135,7 +134,7 @@ export function App() {
         onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
       />
 
-      {/* Tablet / mobile course switcher bar (<=1023px) */}
+      {/* Tablet / mobile course switcher bar */}
       <div className="mobile-course-bar" aria-label="Course switcher">
         <button
           type="button"
@@ -162,11 +161,12 @@ export function App() {
 
         <button
           type="button"
-          className="btn btn-secondary btn-sm"
+          className="btn btn-secondary btn-sm btn-icon"
           onClick={() => setIsUploadOpen(true)}
+          aria-label="Upload course"
+          title="Upload course"
         >
-          <Plus size={15} aria-hidden="true" />
-          <span>Upload</span>
+          <Upload size={15} aria-hidden="true" />
         </button>
       </div>
 
@@ -202,20 +202,15 @@ export function App() {
                 <div className="empty-state-icon" aria-hidden="true">
                   <BookOpen size={22} />
                 </div>
-                <h2 className="empty-state-title">
-                  Convert a course outline into daily Telegram lessons
-                </h2>
-                <p className="empty-state-desc">
-                  Upload a PDF or Markdown outline, map topics to Telegram forum
-                  topic IDs, and schedule automated daily delivery.
-                </p>
+                <h2 className="empty-state-title">No courses uploaded</h2>
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-primary btn-icon"
                   onClick={() => setIsUploadOpen(true)}
+                  aria-label="Upload course"
+                  title="Upload PDF or Markdown course"
                 >
-                  <FileUp size={16} aria-hidden="true" />
-                  <span>Upload Course Outline</span>
+                  <Upload size={17} aria-hidden="true" />
                 </button>
               </div>
             ) : (
@@ -241,7 +236,6 @@ export function App() {
                   onDeleteCourse={ws.deleteSelectedCourse}
                 />
 
-                {/* Collapsible single-row PDF Preview bar */}
                 {hasPdfPreview && (
                   <section
                     id="pdf-preview-bar"
@@ -259,9 +253,9 @@ export function App() {
                         <span className="pdf-bar-icon" aria-hidden="true">
                           <FileText size={16} />
                         </span>
-                        <span className="pdf-bar-title">PDF Preview</span>
+                        <span className="pdf-bar-title">PDF</span>
                         <span className="tab-pill tabular">
-                          {ws.selectedCourse.total_pages} pages
+                          {ws.selectedCourse.total_pages}p
                         </span>
                         <span
                           className="pdf-bar-filename"
@@ -300,11 +294,10 @@ export function App() {
                   </section>
                 )}
 
-                {/* Underline Navigation Tabs */}
                 <div
                   className="tabs-bar"
                   role="tablist"
-                  aria-label="Course workspace"
+                  aria-label="Workspace sections"
                 >
                   <button
                     ref={(el) => {
@@ -321,7 +314,7 @@ export function App() {
                     onKeyDown={(e) => handleTabKeyDown(e, 'setup')}
                   >
                     <SlidersHorizontal size={15} aria-hidden="true" />
-                    <span>Configuration</span>
+                    <span>Setup</span>
                   </button>
 
                   <button
@@ -358,7 +351,7 @@ export function App() {
                     onKeyDown={(e) => handleTabKeyDown(e, 'hours')}
                   >
                     <Clock size={15} aria-hidden="true" />
-                    <span>Reading Time</span>
+                    <span>Reading</span>
                     {readingSummary.totalReadingSeconds > 0 && (
                       <span className="tab-pill mono">
                         {formatHoursMinutes(readingSummary.totalReadingSeconds)}
@@ -381,7 +374,7 @@ export function App() {
                     onKeyDown={(e) => handleTabKeyDown(e, 'history')}
                   >
                     <History size={15} aria-hidden="true" />
-                    <span>Delivery History</span>
+                    <span>History</span>
                     <span className="tab-pill">{ws.deliveryLogs.length}</span>
                   </button>
                 </div>
@@ -434,7 +427,6 @@ export function App() {
         </main>
       </div>
 
-      {/* Floating Feedback Toast */}
       {ws.banner && (
         <div className="toast-region">
           <div
@@ -454,12 +446,12 @@ export function App() {
             <span className="toast-message">{ws.banner.message}</span>
             <button
               type="button"
-              className="btn btn-link btn-xs btn-icon"
-              aria-label="Dismiss notification"
+              className="btn btn-secondary btn-xs btn-icon"
+              aria-label="Dismiss"
+              title="Dismiss"
               onClick={ws.clearBanner}
-              style={{ color: 'var(--text-2)' }}
             >
-              <X size={15} aria-hidden="true" />
+              <X size={14} aria-hidden="true" />
             </button>
           </div>
         </div>

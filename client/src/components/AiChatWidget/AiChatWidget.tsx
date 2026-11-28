@@ -359,7 +359,7 @@ export function AiChatWidget({
             <div className="ai-chat-messages" role="log" aria-live="polite">
               {messages.length === 0 ? (
                 <div className="ai-chat-empty">
-                  Select or hover text and click the small AI dot to insert it here, then add your instructions.
+                  Ask a question or click the AI dot on selected text.
                 </div>
               ) : (
                 messages.map((msg) => (

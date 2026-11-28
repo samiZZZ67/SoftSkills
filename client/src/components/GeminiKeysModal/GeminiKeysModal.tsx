@@ -366,7 +366,7 @@ export function GeminiKeysModal({
             <div className="form-grid form-grid--two">
               <div className="field">
                 <label htmlFor="chat-model-select" className="field-label">
-                  Chat AI Model
+                  Chat Model
                 </label>
                 <select
                   id="chat-model-select"
@@ -389,16 +389,13 @@ export function GeminiKeysModal({
                       </option>
                     ))}
                   </optgroup>
-                  <option value="__custom__">Enter custom model ID...</option>
+                  <option value="__custom__">Custom model ID...</option>
                 </select>
-                <span className="field-hint">
-                  Used in AI Chat (runs {chatSetting.provider === 'groq' ? 'Groq' : 'Gemini'} first, fast non-thinking mode).
-                </span>
               </div>
 
               <div className="field">
                 <label htmlFor="generation-model-select" className="field-label">
-                  Concept &amp; Lesson Generation Model
+                  Generation Model
                 </label>
                 <select
                   id="generation-model-select"
@@ -426,11 +423,8 @@ export function GeminiKeysModal({
                       </option>
                     ))}
                   </optgroup>
-                  <option value="__custom__">Enter custom model ID...</option>
+                  <option value="__custom__">Custom model ID...</option>
                 </select>
-                <span className="field-hint">
-                  Used for topic detection, syllabus planning, and lesson generation.
-                </span>
               </div>
             </div>
 

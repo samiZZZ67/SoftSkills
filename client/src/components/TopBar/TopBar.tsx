@@ -25,9 +25,7 @@ export function TopBar({
     : [];
 
   const needsSetup = health !== null && providerList.length === 0;
-  const providerSummary = needsSetup
-    ? 'AI not configured'
-    : providerList.join(' · ');
+  const providerSummary = needsSetup ? 'No AI key' : providerList.join(' · ');
 
   return (
     <header className="topbar">
@@ -37,7 +35,8 @@ export function TopBar({
             type="button"
             className="btn btn-secondary btn-icon sidebar-close-btn"
             onClick={onOpenMobileSidebar}
-            aria-label="Open course navigation"
+            aria-label="Open courses"
+            title="Open courses"
           >
             <Menu size={18} aria-hidden="true" />
           </button>
@@ -56,8 +55,8 @@ export function TopBar({
             className="provider-chip"
             title={
               needsSetup
-                ? 'Add an AI API key under Models & Keys to enable lesson generation'
-                : `Active AI providers: ${providerSummary}`
+                ? 'Configure AI API keys'
+                : `AI providers: ${providerSummary}`
             }
           >
             <span
@@ -74,7 +73,7 @@ export function TopBar({
             className="btn btn-secondary btn-icon"
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
             aria-pressed={theme === 'dark'}
           >
             {theme === 'dark' ? (
@@ -87,16 +86,16 @@ export function TopBar({
 
         <button
           type="button"
-          className="btn btn-secondary"
+          className="btn btn-secondary btn-icon"
           onClick={onOpenKeysModal}
+          aria-label="Models & API Keys"
           title={
             health?.chatSetting && health?.generationSetting
-              ? `AI Models & API Keys (Chat: ${health.chatSetting.model} · Generation: ${health.generationSetting.model})`
-              : 'Manage AI models for chat & generation and API keys'
+              ? `Models & Keys · Chat: ${health.chatSetting.model} · Gen: ${health.generationSetting.model}`
+              : 'Models & API Keys'
           }
         >
-          <KeyRound size={15} aria-hidden="true" />
-          <span>Models &amp; Keys</span>
+          <KeyRound size={16} aria-hidden="true" />
         </button>
       </div>
     </header>

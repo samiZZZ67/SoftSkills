@@ -157,8 +157,8 @@ export function CourseUploadModal({
               ) : (
                 <>
                   <Upload size={22} aria-hidden="true" style={{ color: 'var(--accent)' }} />
-                  <p style={{ margin: '0.5rem 0 0', fontWeight: 500 }}>
-                    Click to browse or drag &amp; drop a PDF / .md file
+                  <p style={{ margin: '6px 0 0', fontWeight: 500, fontSize: '13px', color: 'var(--text-2)' }}>
+                    Drop PDF or Markdown file
                   </p>
                 </>
               )}

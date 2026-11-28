@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Award, CheckCircle2, Clock, Eye, FileText } from 'lucide-react';
+import { Award, CheckCircle2, Clock, Eye, FileText, ListChecks, ListOrdered } from 'lucide-react';
 import type { Course, Lesson } from '../../types/course';
 import {
   computeCourseReadingStats,
@@ -83,36 +83,35 @@ export function ReadingTimePanel({
   const mostSpentSeconds = isPdfMostSpent ? pdfSeconds : topLessonSeconds;
   const mostSpentSubMinute = formatSubMinuteHint(mostSpentSeconds);
 
-  // Clean empty state when neither PDF nor Markdown reading has happened yet
   if (summary.totalReadingSeconds === 0 && lessons.length === 0) {
     return (
-      <section className="panel" aria-label="Reading time summary">
+      <section className="panel" aria-label="Reading time">
         <div className="empty-state">
           <div className="empty-state-icon" aria-hidden="true">
             <Clock size={20} />
           </div>
-          <h3 className="empty-state-title">No reading time yet</h3>
-          <p className="empty-state-desc">
-            It appears after the first lesson is marked read or you review pages in PDF Preview.
-          </p>
+          <h3 className="empty-state-title">No reading time</h3>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
             {onOpenPdfPreview && (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="btn btn-secondary btn-sm btn-icon"
                 onClick={onOpenPdfPreview}
+                aria-label="Open PDF preview"
+                title="Open PDF preview"
               >
-                <FileText size={14} aria-hidden="true" />
-                <span>Open PDF Preview</span>
+                <FileText size={15} aria-hidden="true" />
               </button>
             )}
             {onGoToLessons && (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="btn btn-secondary btn-sm btn-icon"
                 onClick={onGoToLessons}
+                aria-label="Open lessons"
+                title="Open lessons"
               >
-                <span>View Lessons</span>
+                <ListChecks size={15} aria-hidden="true" />
               </button>
             )}
           </div>
@@ -123,11 +122,11 @@ export function ReadingTimePanel({
 
   return (
     <div className="panel-stack">
-      <section className="reading-summary-grid" aria-label="Course reading summary">
+      <section className="reading-summary-grid" aria-label="Reading summary">
         <div className="metric-card">
           <div className="metric-label">
             <Clock size={14} aria-hidden="true" />
-            <span>Total Reading Time</span>
+            <span>Total</span>
           </div>
           <div className="metric-value">
             {summary.totalReadingSeconds > 0 ? (
@@ -135,7 +134,7 @@ export function ReadingTimePanel({
                 {formatHoursMinutes(summary.totalReadingSeconds)}
               </span>
             ) : (
-              <span>No time logged</span>
+              <span style={{ color: 'var(--text-3)' }}>—</span>
             )}
             {totalSubMinute && (
               <span className="metric-sub" style={{ marginLeft: '8px', fontWeight: 400 }}>
@@ -143,17 +142,17 @@ export function ReadingTimePanel({
               </span>
             )}
           </div>
-          <div className="metric-sub">
-            {hasPdf
-              ? `Lessons: ${summary.lessonReadingSeconds > 0 ? formatHoursMinutes(summary.lessonReadingSeconds) : '—'} · PDF: ${pdfSeconds > 0 ? formatHoursMinutes(pdfSeconds) : '—'}`
-              : 'Tracked automatically during active reading sessions'}
-          </div>
+          {hasPdf && (
+            <div className="metric-sub">
+              MD: {summary.lessonReadingSeconds > 0 ? formatHoursMinutes(summary.lessonReadingSeconds) : '—'} · PDF: {pdfSeconds > 0 ? formatHoursMinutes(pdfSeconds) : '—'}
+            </div>
+          )}
         </div>
 
         <div className="metric-card">
           <div className="metric-label">
             <CheckCircle2 size={14} aria-hidden="true" />
-            <span>Course Completion</span>
+            <span>Progress</span>
           </div>
           <div className="metric-value tabular">{summary.progressPercent}%</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
@@ -172,8 +171,8 @@ export function ReadingTimePanel({
                 style={{ width: `${summary.progressPercent}%` }}
               />
             </div>
-            <span className="metric-sub">
-              {summary.lessonsReadCount} of {summary.lessonsCount} lessons completed
+            <span className="metric-sub tabular">
+              {summary.lessonsReadCount}/{summary.lessonsCount}
             </span>
           </div>
         </div>
@@ -181,7 +180,7 @@ export function ReadingTimePanel({
         <div className="metric-card">
           <div className="metric-label">
             <Award size={14} aria-hidden="true" />
-            <span>Most Time Spent</span>
+            <span>Top Item</span>
           </div>
           {isPdfMostSpent ? (
             <>
@@ -221,61 +220,18 @@ export function ReadingTimePanel({
               </div>
             </>
           ) : (
-            <>
-              <div className="metric-value" style={{ fontSize: '16px', color: 'var(--text-2)' }}>
-                Not started yet
-              </div>
-              <div className="metric-sub">
-                Open any Markdown lesson or PDF Preview to begin tracking.
-              </div>
-            </>
+            <div className="metric-value" style={{ color: 'var(--text-3)' }}>
+              —
+            </div>
           )}
         </div>
       </section>
 
-      {summary.totalReadingSeconds === 0 && (
-        <div className="card empty-state" style={{ padding: '24px' }}>
-          <div className="empty-state-icon" aria-hidden="true">
-            <Clock size={18} />
-          </div>
-          <h3 className="empty-state-title">No reading time yet</h3>
-          <p className="empty-state-desc">
-            It appears after the first lesson is marked read or you review pages in PDF Preview.
-          </p>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
-            {onGoToLessons && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={onGoToLessons}
-              >
-                <span>Open Lessons</span>
-              </button>
-            )}
-            {onOpenPdfPreview && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={onOpenPdfPreview}
-              >
-                <FileText size={14} aria-hidden="true" />
-                <span>Open PDF Preview</span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       <section className="panel" aria-labelledby="reading-breakdown-heading">
         <div className="panel-header" style={{ flexWrap: 'wrap' }}>
-          <div style={{ minWidth: 0 }}>
-            <h2 id="reading-breakdown-heading" className="panel-title">
-              Reading Time Breakdown ({entries.length})
-            </h2>
-            <p className="panel-subtitle">
-              Pauses automatically when inactive or when the tab loses focus.
-            </p>
-          </div>
+          <h2 id="reading-breakdown-heading" className="panel-title">
+            Breakdown ({entries.length})
+          </h2>
 
           {entries.length > 0 && (
             <div className="segmented" role="group" aria-label="Sort reading breakdown">
@@ -285,8 +241,10 @@ export function ReadingTimePanel({
                   sortMode === 'most-time' ? 'segmented-btn--active' : ''
                 }`}
                 onClick={() => setSortMode('most-time')}
+                title="Most time spent"
+                aria-label="Sort by most time spent"
               >
-                Most Time Spent
+                <Clock size={14} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -294,8 +252,10 @@ export function ReadingTimePanel({
                   sortMode === 'day-order' ? 'segmented-btn--active' : ''
                 }`}
                 onClick={() => setSortMode('day-order')}
+                title="Course order"
+                aria-label="Sort by course order"
               >
-                Course Order
+                <ListOrdered size={14} aria-hidden="true" />
               </button>
             </div>
           )}
@@ -305,10 +265,10 @@ export function ReadingTimePanel({
           <table className="data-table data-table--compact">
             <thead>
               <tr>
-                <th scope="col" style={{ width: '64px' }}>Source</th>
+                <th scope="col" style={{ width: '60px' }}>Source</th>
                 <th scope="col">Item</th>
                 <th scope="col" style={{ width: '132px' }}>Progress</th>
-                <th scope="col" style={{ width: '210px' }}>Time Spent</th>
+                <th scope="col" style={{ width: '200px' }}>Time</th>
                 <th scope="col" style={{ width: '160px' }}>Last Read</th>
               </tr>
             </thead>
@@ -338,33 +298,28 @@ export function ReadingTimePanel({
                           >
                             {course.original_filename}
                           </span>
-                          {onOpenPdfPreview ? (
+                          {onOpenPdfPreview && (
                             <button
                               type="button"
-                              className="lesson-link-btn"
+                              className="btn btn-secondary btn-xs btn-icon"
                               onClick={onOpenPdfPreview}
-                              title="Open Original PDF Preview"
+                              aria-label="Open PDF preview"
+                              title="Open PDF"
                             >
-                              <span>Original PDF Review</span>
-                              <FileText size={13} aria-hidden="true" style={{ color: 'var(--text-2)' }} />
+                              <FileText size={13} aria-hidden="true" />
                             </button>
-                          ) : (
-                            <span style={{ fontWeight: 500 }}>Original PDF Review</span>
                           )}
                           {isTopEntry && (
                             <span className="status-chip status-chip--accent">
                               <span className="status-dot" aria-hidden="true" />
-                              <span>Most spent</span>
+                              <span>Top</span>
                             </span>
                           )}
                         </div>
-                        <div style={{ fontSize: '12px', color: 'var(--text-2)' }}>
-                          {course.total_pages} pages · Selected p.{course.start_page}-{course.end_page}
-                        </div>
                       </td>
                       <td>
-                        <span style={{ fontSize: '13px', color: 'var(--text-2)' }}>
-                          Original PDF
+                        <span className="tabular" style={{ fontSize: '13px', color: 'var(--text-2)' }}>
+                          p.{course.start_page}-{course.end_page}
                         </span>
                       </td>
                       <td>
@@ -430,7 +385,7 @@ export function ReadingTimePanel({
                             type="button"
                             className="lesson-link-btn"
                             onClick={() => onPreviewLesson(lesson)}
-                            title={`Open ${lesson.title}`}
+                            title={lesson.title}
                           >
                             <span>{lesson.title}</span>
                             <Eye size={13} aria-hidden="true" style={{ color: 'var(--text-2)' }} />
@@ -441,12 +396,9 @@ export function ReadingTimePanel({
                         {isTopEntry && (
                           <span className="status-chip status-chip--accent">
                             <span className="status-dot" aria-hidden="true" />
-                            <span>Most spent</span>
+                            <span>Top</span>
                           </span>
                         )}
-                      </div>
-                      <div style={{ fontSize: '12px', color: 'var(--text-2)' }}>
-                        {lesson.course_topic_name}
                       </div>
                     </td>
 

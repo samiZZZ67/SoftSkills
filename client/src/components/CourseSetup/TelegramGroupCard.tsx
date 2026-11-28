@@ -53,7 +53,7 @@ export function TelegramGroupCard({
       await navigator.clipboard.writeText(parsedGroup.value.chatId);
       setCopiedChatId(true);
     } catch {
-      // Fallback ignored if clipboard blocked
+      // Ignore if clipboard unavailable
     }
   }
 
@@ -73,16 +73,13 @@ export function TelegramGroupCard({
             </h2>
             <p className="panel-subtitle">
               {parsedGroup && parsedGroup.ok ? (
-                <>
-                  <span>Group </span>
-                  <span className="mono">{parsedGroup.value.chatId}</span>
-                </>
+                <span className="mono">{parsedGroup.value.chatId}</span>
               ) : (
-                <span>No group selected</span>
+                <span>No group</span>
               )}
               {' · '}
               <span className="tabular">
-                {mappedCount}/{topics.length} topics mapped
+                {mappedCount}/{topics.length}
               </span>
             </p>
           </div>
@@ -96,9 +93,7 @@ export function TelegramGroupCard({
               >
                 <span className="status-dot" aria-hidden="true" />
                 <span>
-                  {allMapped
-                    ? `✓ ${mappedCount}/${topics.length} topics mapped`
-                    : `${mappedCount}/${topics.length} mapped`}
+                  {mappedCount}/{topics.length}
                 </span>
               </span>
             )}
@@ -113,18 +108,18 @@ export function TelegramGroupCard({
         <div className="accordion-actions">
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
+            className="btn btn-secondary btn-sm btn-icon"
             onClick={onVerifyGroup}
             disabled={isVerifying || isLocked}
             aria-busy={isVerifying}
-            title="Check bot permissions and forum topics on this Telegram group"
+            aria-label="Verify Telegram group"
+            title="Check Telegram group"
           >
             {isVerifying ? (
-              <Loader2 size={14} className="spin" aria-hidden="true" />
+              <Loader2 size={15} className="spin" aria-hidden="true" />
             ) : (
-              <ShieldCheck size={14} aria-hidden="true" />
+              <ShieldCheck size={15} aria-hidden="true" />
             )}
-            <span>{isVerifying ? 'Checking...' : 'Check'}</span>
           </button>
         </div>
       </div>
@@ -134,31 +129,28 @@ export function TelegramGroupCard({
           {parsedGroup && parsedGroup.ok && (
             <div className="routing-chat-row">
               <div className="routing-chat-meta">
-                <span className="field-label" style={{ color: 'var(--text-2)' }}>
-                  Resolved Chat ID:
-                </span>
                 <code className="mono" style={{ fontSize: '13px', fontWeight: 600 }}>
                   {parsedGroup.value.chatId}
                 </code>
                 {parsedGroup.value.messageThreadId !== null && (
                   <span className="status-chip status-chip--accent mono">
-                    Thread #{parsedGroup.value.messageThreadId}
+                    #{parsedGroup.value.messageThreadId}
                   </span>
                 )}
               </div>
 
               <button
                 type="button"
-                className="btn btn-secondary btn-xs"
+                className="btn btn-secondary btn-xs btn-icon"
                 onClick={handleCopyChatId}
-                aria-label="Copy Telegram chat ID"
+                aria-label="Copy chat ID"
+                title={copiedChatId ? 'Copied' : 'Copy chat ID'}
               >
                 {copiedChatId ? (
                   <Check size={13} aria-hidden="true" />
                 ) : (
                   <Copy size={13} aria-hidden="true" />
                 )}
-                <span>{copiedChatId ? 'Copied' : 'Copy ID'}</span>
               </button>
             </div>
           )}
@@ -168,19 +160,15 @@ export function TelegramGroupCard({
             style={{ marginBottom: '20px' }}
           >
             <div className="field">
-              <label
-                htmlFor="cfg-tg-chat-id"
-                className="field-label"
-                title="Enter internal supergroup ID (6082520260), group/thread (6082520260/5), or t.me/c link"
-              >
-                Group ID or Link
+              <label htmlFor="cfg-tg-chat-id" className="field-label">
+                Group ID
               </label>
               <input
                 id="cfg-tg-chat-id"
                 type="text"
                 className="field-input field-input--mono"
                 value={telegramChatId}
-                placeholder="6082520260 or 6082520260/5"
+                placeholder="6082520260"
                 disabled={isLocked}
                 onChange={(e) => onChangeChatId(e.target.value)}
               />
@@ -193,14 +181,14 @@ export function TelegramGroupCard({
 
             <div className="field">
               <label htmlFor="cfg-tg-group-name" className="field-label">
-                Group Label
+                Label
               </label>
               <input
                 id="cfg-tg-group-name"
                 type="text"
                 className="field-input"
                 value={telegramGroupName}
-                placeholder="e.g., Web Engineering Cohort"
+                placeholder="Study group"
                 disabled={isLocked}
                 onChange={(e) => onChangeGroupName(e.target.value)}
               />
