@@ -16,6 +16,7 @@ import {
   deleteCourse,
   getCourseById,
   listCourses,
+  recordCoursePdfReadingActivity,
   replaceCourseTopics,
   updateCourseConfig,
   type TopicMappingInput,
@@ -255,6 +256,28 @@ coursesRouter.get('/:id/pdf', async (req, res) => {
     const message = err instanceof Error ? err.message : String(err);
     res.status(502).json({ error: `Failed to load original PDF: ${message}` });
   }
+});
+
+coursesRouter.post('/:id/pdf-reading', async (req, res) => {
+  const course = await getCourseById(req.params.id);
+  if (!course) {
+    res.status(404).json({ error: 'Course not found.' });
+    return;
+  }
+  if (course.source_type !== 'pdf') {
+    res.status(400).json({ error: 'PDF reading time is only tracked for PDF courses.' });
+    return;
+  }
+
+  const body = (req.body || {}) as Record<string, unknown>;
+  const rawDelta = Number(body.delta_seconds ?? 0);
+  if (!Number.isFinite(rawDelta) || rawDelta < 0) {
+    res.status(400).json({ error: 'delta_seconds must be a non-negative number.' });
+    return;
+  }
+
+  const updated = await recordCoursePdfReadingActivity(course.id, rawDelta);
+  res.json({ course: updated || course });
 });
 
 coursesRouter.get('/:id', async (req, res, next) => {

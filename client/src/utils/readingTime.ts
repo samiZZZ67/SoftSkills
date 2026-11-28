@@ -25,6 +25,8 @@ export function formatSubMinuteHint(totalSeconds: number): string | null {
 
 export interface CourseReadingSummary {
   progressPercent: number;
+  lessonReadingSeconds: number;
+  pdfReadingSeconds: number;
   totalReadingSeconds: number;
   lessonsCount: number;
   lessonsReadCount: number;
@@ -35,10 +37,21 @@ export function computeCourseReadingStats(
   lessons: Lesson[],
   fallbackCourse?: Course | null
 ): CourseReadingSummary {
+  const pdfReadingSeconds = Math.max(
+    0,
+    Number(fallbackCourse?.pdf_reading_seconds || 0)
+  );
+
   if (lessons.length === 0) {
+    const totalFromCourse = Math.max(
+      pdfReadingSeconds,
+      Number(fallbackCourse?.total_reading_seconds || 0)
+    );
     return {
       progressPercent: Math.min(100, Math.max(0, Number(fallbackCourse?.reading_progress || 0))),
-      totalReadingSeconds: Math.max(0, Number(fallbackCourse?.total_reading_seconds || 0)),
+      lessonReadingSeconds: Math.max(0, totalFromCourse - pdfReadingSeconds),
+      pdfReadingSeconds,
+      totalReadingSeconds: totalFromCourse,
       lessonsCount: Math.max(0, Number(fallbackCourse?.lessons_count || 0)),
       lessonsReadCount: Math.max(0, Number(fallbackCourse?.lessons_read_count || 0)),
       mostSpentLesson: null,
@@ -46,7 +59,7 @@ export function computeCourseReadingStats(
   }
 
   let sumProgress = 0;
-  let totalReadingSeconds = 0;
+  let lessonReadingSeconds = 0;
   let lessonsReadCount = 0;
   let mostSpentLesson: Lesson | null = null;
 
@@ -54,7 +67,7 @@ export function computeCourseReadingStats(
     const prog = Math.min(100, Math.max(0, Number(lesson.read_progress || 0)));
     const secs = Math.max(0, Number(lesson.reading_seconds || 0));
     sumProgress += prog;
-    totalReadingSeconds += secs;
+    lessonReadingSeconds += secs;
     if (prog >= 100) {
       lessonsReadCount += 1;
     }
@@ -71,7 +84,9 @@ export function computeCourseReadingStats(
       100,
       Math.max(0, Math.round(sumProgress / lessons.length))
     ),
-    totalReadingSeconds,
+    lessonReadingSeconds,
+    pdfReadingSeconds,
+    totalReadingSeconds: lessonReadingSeconds + pdfReadingSeconds,
     lessonsCount: lessons.length,
     lessonsReadCount,
     mostSpentLesson,

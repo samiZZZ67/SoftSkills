@@ -186,6 +186,8 @@ export class InMemoryPgExecutor implements DbExecutor {
         next_due_day: null,
         next_delivery_at: null,
         last_error: null,
+        pdf_reading_seconds: 0,
+        pdf_last_read_at: null,
         created_at,
         updated_at,
       });
@@ -245,6 +247,17 @@ export class InMemoryPgExecutor implements DbExecutor {
         last_error: params[17],
         updated_at: params[18],
       });
+      return qr([] as T[], 1);
+    }
+
+    if (sql.startsWith('UPDATE courses SET pdf_reading_seconds =')) {
+      const existing = this.courses.get(String(params[2]));
+      if (!existing) return qr([] as T[], 0);
+      const delta = Math.max(0, Number(params[0] || 0));
+      const nowIso = String(params[1]);
+      existing.pdf_reading_seconds = Number(existing.pdf_reading_seconds || 0) + delta;
+      if (delta > 0) existing.pdf_last_read_at = nowIso;
+      existing.updated_at = nowIso;
       return qr([] as T[], 1);
     }
 

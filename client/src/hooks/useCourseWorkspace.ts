@@ -44,6 +44,9 @@ export function useCourseWorkspace() {
   >(new Map());
   const inFlightFlushRef = useRef<Set<string>>(new Set());
   const pendingReflushRef = useRef<Set<string>>(new Set());
+  const unsyncedPdfSecondsRef = useRef<Map<string, number>>(new Map());
+  const inFlightPdfFlushRef = useRef<Set<string>>(new Set());
+  const pendingPdfReflushRef = useRef<Set<string>>(new Set());
 
   const mergePendingIntoLesson = useCallback((lesson: Lesson): Lesson => {
     const extraSeconds = unsyncedSecondsRef.current.get(lesson.id) || 0;
@@ -74,9 +77,22 @@ export function useCourseWorkspace() {
 
   const applyReadingSummaryToCourse = useCallback(
     (course: Course, mergedLessons: Lesson[]): Course => {
-      const summary = computeCourseReadingStats(mergedLessons, course);
+      const extraPdfSeconds = unsyncedPdfSecondsRef.current.get(course.id) || 0;
+      const courseWithPdf =
+        extraPdfSeconds > 0
+          ? {
+              ...course,
+              pdf_reading_seconds: Math.max(
+                0,
+                (course.pdf_reading_seconds || 0) + extraPdfSeconds
+              ),
+              pdf_last_read_at:
+                course.pdf_last_read_at || new Date().toISOString(),
+            }
+          : course;
+      const summary = computeCourseReadingStats(mergedLessons, courseWithPdf);
       return {
-        ...course,
+        ...courseWithPdf,
         reading_progress: summary.progressPercent,
         total_reading_seconds: summary.totalReadingSeconds,
         lessons_count: summary.lessonsCount,
@@ -547,30 +563,29 @@ export function useCourseWorkspace() {
 
         if (!changed || !targetCourseId) return prevLessons;
 
-        const summary = computeCourseReadingStats(nextLessons);
-        setSelectedCourse((prevCourse) =>
-          prevCourse && prevCourse.id === targetCourseId
-            ? {
-                ...prevCourse,
-                reading_progress: summary.progressPercent,
-                total_reading_seconds: summary.totalReadingSeconds,
-                lessons_count: summary.lessonsCount,
-                lessons_read_count: summary.lessonsReadCount,
-              }
-            : prevCourse
-        );
+        setSelectedCourse((prevCourse) => {
+          if (!prevCourse || prevCourse.id !== targetCourseId) return prevCourse;
+          const summary = computeCourseReadingStats(nextLessons, prevCourse);
+          return {
+            ...prevCourse,
+            reading_progress: summary.progressPercent,
+            total_reading_seconds: summary.totalReadingSeconds,
+            lessons_count: summary.lessonsCount,
+            lessons_read_count: summary.lessonsReadCount,
+          };
+        });
         setCourses((prevCourses) =>
-          prevCourses.map((c) =>
-            c.id === targetCourseId
-              ? {
-                  ...c,
-                  reading_progress: summary.progressPercent,
-                  total_reading_seconds: summary.totalReadingSeconds,
-                  lessons_count: summary.lessonsCount,
-                  lessons_read_count: summary.lessonsReadCount,
-                }
-              : c
-          )
+          prevCourses.map((c) => {
+            if (c.id !== targetCourseId) return c;
+            const summary = computeCourseReadingStats(nextLessons, c);
+            return {
+              ...c,
+              reading_progress: summary.progressPercent,
+              total_reading_seconds: summary.totalReadingSeconds,
+              lessons_count: summary.lessonsCount,
+              lessons_read_count: summary.lessonsReadCount,
+            };
+          })
         );
 
         return nextLessons;
@@ -651,6 +666,107 @@ export function useCourseWorkspace() {
     [applyReadingSummaryToCourse, mergePendingIntoLesson]
   );
 
+  const recordCoursePdfReading = useCallback(
+    (courseId: string, deltaSeconds: number) => {
+      const deltaSecs =
+        Number.isFinite(deltaSeconds) && deltaSeconds > 0
+          ? Math.round(deltaSeconds)
+          : 0;
+      if (deltaSecs === 0) return;
+
+      unsyncedPdfSecondsRef.current.set(
+        courseId,
+        (unsyncedPdfSecondsRef.current.get(courseId) || 0) + deltaSecs
+      );
+
+      const nowIso = new Date().toISOString();
+      const applyPdfDelta = (c: Course): Course =>
+        c.id === courseId
+          ? {
+              ...c,
+              pdf_reading_seconds: Math.max(
+                0,
+                (c.pdf_reading_seconds || 0) + deltaSecs
+              ),
+              total_reading_seconds: Math.max(
+                0,
+                (c.total_reading_seconds || 0) + deltaSecs
+              ),
+              pdf_last_read_at: nowIso,
+            }
+          : c;
+
+      setSelectedCourse((prev) => (prev ? applyPdfDelta(prev) : prev));
+      setCourses((prev) => prev.map(applyPdfDelta));
+    },
+    []
+  );
+
+  const flushCoursePdfReading = useCallback(
+    async (courseId: string, useKeepalive: boolean = false) => {
+      if (!useKeepalive && inFlightPdfFlushRef.current.has(courseId)) {
+        pendingPdfReflushRef.current.add(courseId);
+        return;
+      }
+      const deltaSeconds = unsyncedPdfSecondsRef.current.get(courseId) || 0;
+      if (deltaSeconds === 0) return;
+
+      unsyncedPdfSecondsRef.current.delete(courseId);
+      inFlightPdfFlushRef.current.add(courseId);
+
+      try {
+        const res = await api.recordCoursePdfReading(
+          courseId,
+          { delta_seconds: deltaSeconds },
+          { keepalive: useKeepalive }
+        );
+        setLessons((prevLessons) => {
+          const isSameCourse =
+            prevLessons.length > 0 && prevLessons[0].course_id === courseId;
+          const mergedCourse = isSameCourse
+            ? applyReadingSummaryToCourse(res.course, prevLessons)
+            : (() => {
+                const extraPdf =
+                  unsyncedPdfSecondsRef.current.get(courseId) || 0;
+                return {
+                  ...res.course,
+                  pdf_reading_seconds: Math.max(
+                    0,
+                    (res.course.pdf_reading_seconds || 0) + extraPdf
+                  ),
+                  total_reading_seconds: Math.max(
+                    0,
+                    (res.course.total_reading_seconds || 0) + extraPdf
+                  ),
+                };
+              })();
+
+          setSelectedCourse((prev) =>
+            prev && prev.id === courseId ? mergedCourse : prev
+          );
+          setCourses((prev) =>
+            prev.map((c) => (c.id === courseId ? mergedCourse : c))
+          );
+          return prevLessons;
+        });
+      } catch {
+        unsyncedPdfSecondsRef.current.set(
+          courseId,
+          (unsyncedPdfSecondsRef.current.get(courseId) || 0) + deltaSeconds
+        );
+      } finally {
+        inFlightPdfFlushRef.current.delete(courseId);
+        if (
+          pendingPdfReflushRef.current.delete(courseId) &&
+          (unsyncedPdfSecondsRef.current.get(courseId) || 0) > 0
+        ) {
+          void flushCoursePdfReading(courseId, false);
+        }
+      }
+    },
+    [applyReadingSummaryToCourse]
+  );
+
   return {
     courses,
     selectedCourseId,
@@ -678,5 +794,7 @@ export function useCourseWorkspace() {
     refreshCourseDetail,
     recordLessonReading,
     flushLessonReading,
+    recordCoursePdfReading,
+    flushCoursePdfReading,
   };
 }

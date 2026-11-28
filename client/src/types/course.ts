@@ -60,6 +60,8 @@ export interface Course {
   next_due_day: number | null;
   next_delivery_at: string | null;
   last_error: string | null;
+  pdf_reading_seconds: number;
+  pdf_last_read_at: string | null;
   reading_progress: number;
   total_reading_seconds: number;
   lessons_count: number;

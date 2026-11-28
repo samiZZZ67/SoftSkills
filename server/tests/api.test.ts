@@ -690,6 +690,39 @@ test('PDF preview endpoint streams exact uploaded PDF bytes inline and reading t
     assert.equal(listedCourse.lessons_count, 2);
     assert.equal(listedCourse.lessons_read_count, 1);
 
+    // Track original PDF preview review time and verify it adds into total_reading_seconds
+    const pdfReadRes = await fetch(`${baseUrl}/api/courses/${course.id}/pdf-reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delta_seconds: 220 }),
+    });
+    assert.equal(pdfReadRes.status, 200);
+    const pdfReadJson = (await pdfReadRes.json()) as {
+      course: {
+        pdf_reading_seconds: number;
+        pdf_last_read_at: string | null;
+        total_reading_seconds: number;
+      };
+    };
+    assert.equal(pdfReadJson.course.pdf_reading_seconds, 220);
+    assert.ok(pdfReadJson.course.pdf_last_read_at);
+    assert.equal(pdfReadJson.course.total_reading_seconds, 4000); // 3780 + 220
+
+    const detailAfterPdf = await fetch(`${baseUrl}/api/courses/${course.id}`);
+    assert.equal(detailAfterPdf.status, 200);
+    const detailJson = (await detailAfterPdf.json()) as {
+      course: { pdf_reading_seconds: number; total_reading_seconds: number };
+    };
+    assert.equal(detailJson.course.pdf_reading_seconds, 220);
+    assert.equal(detailJson.course.total_reading_seconds, 4000);
+
+    const badPdfRead = await fetch(`${baseUrl}/api/courses/${course.id}/pdf-reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delta_seconds: -10 }),
+    });
+    assert.equal(badPdfRead.status, 400);
+
     // Validation & error guards on reading & pdf endpoints
     const badReadingProg = await fetch(`${baseUrl}/api/lessons/${lesson1.id}/reading`, {
       method: 'POST',
@@ -728,6 +761,12 @@ test('PDF preview endpoint streams exact uploaded PDF bytes inline and reading t
     const { course: mdCourse } = (await mdUp.json()) as { course: { id: string } };
     const mdPdfRes = await fetch(`${baseUrl}/api/courses/${mdCourse.id}/pdf`);
     assert.equal(mdPdfRes.status, 400);
+    const mdPdfReadRes = await fetch(`${baseUrl}/api/courses/${mdCourse.id}/pdf-reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delta_seconds: 30 }),
+    });
+    assert.equal(mdPdfReadRes.status, 400);
     await fetch(`${baseUrl}/api/courses/${mdCourse.id}`, { method: 'DELETE' });
 
     await fetch(`${baseUrl}/api/courses/${course.id}`, { method: 'DELETE' });

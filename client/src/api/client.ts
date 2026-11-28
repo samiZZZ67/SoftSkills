@@ -195,6 +195,19 @@ export const api = {
     return apiUrl(`/api/courses/${encodeURIComponent(courseId)}/pdf`);
   },
 
+  recordCoursePdfReading(
+    courseId: string,
+    payload: { delta_seconds: number },
+    options?: { keepalive?: boolean }
+  ): Promise<{ course: Course }> {
+    return requestJson(`/api/courses/${encodeURIComponent(courseId)}/pdf-reading`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      keepalive: options?.keepalive,
+    });
+  },
+
   async fetchCoursePdfBlob(
     courseId: string,
     signal?: AbortSignal

@@ -45,6 +45,8 @@ export interface CourseRecord {
   next_due_day: number | null;
   next_delivery_at: string | null;
   last_error: string | null;
+  pdf_reading_seconds: number;
+  pdf_last_read_at: string | null;
   reading_progress: number;
   total_reading_seconds: number;
   lessons_count: number;
@@ -121,6 +123,8 @@ function hydrateCourse(row: Record<string, unknown>): CourseRecord {
         : null,
     next_delivery_at: toIso(row.next_delivery_at),
     last_error: row.last_error ? String(row.last_error) : null,
+    pdf_reading_seconds: Math.max(0, Number(row.pdf_reading_seconds || 0)),
+    pdf_last_read_at: toIso(row.pdf_last_read_at),
     reading_progress: Number(row.reading_progress || 0),
     total_reading_seconds: Number(row.total_reading_seconds || 0),
     lessons_count: Number(row.lessons_count || 0),
@@ -138,16 +142,20 @@ interface CourseReadingAggregateRow {
   total_reading_seconds: number | string;
 }
 
-function buildCourseReadingStats(row?: CourseReadingAggregateRow): {
+function buildCourseReadingStats(
+  row?: CourseReadingAggregateRow,
+  pdfReadingSeconds: number = 0
+): {
   reading_progress: number;
   total_reading_seconds: number;
   lessons_count: number;
   lessons_read_count: number;
 } {
+  const safePdfSeconds = Math.max(0, Number(pdfReadingSeconds || 0));
   if (!row) {
     return {
       reading_progress: 0,
-      total_reading_seconds: 0,
+      total_reading_seconds: safePdfSeconds,
       lessons_count: 0,
       lessons_read_count: 0,
     };
@@ -155,7 +163,7 @@ function buildCourseReadingStats(row?: CourseReadingAggregateRow): {
   const lessonsCount = Math.max(0, Number(row.lessons_count || 0));
   const lessonsReadCount = Math.max(0, Number(row.lessons_read_count || 0));
   const sumReadProgress = Math.max(0, Number(row.sum_read_progress || 0));
-  const totalReadingSeconds = Math.max(
+  const lessonReadingSeconds = Math.max(
     0,
     Number(row.total_reading_seconds || 0)
   );
@@ -165,15 +173,15 @@ function buildCourseReadingStats(row?: CourseReadingAggregateRow): {
       : 0;
   return {
     reading_progress: readingProgress,
-    total_reading_seconds: totalReadingSeconds,
+    total_reading_seconds: lessonReadingSeconds + safePdfSeconds,
     lessons_count: lessonsCount,
     lessons_read_count: lessonsReadCount,
   };
 }
 
-async function listAllCourseReadingStats(
+async function listAllCourseReadingAggregateRows(
   db: DbExecutor = getDb()
-): Promise<Map<string, ReturnType<typeof buildCourseReadingStats>>> {
+): Promise<Map<string, CourseReadingAggregateRow>> {
   const res = await db.query<CourseReadingAggregateRow>(
     `SELECT course_id,
             COUNT(*)::int AS lessons_count,
@@ -183,15 +191,16 @@ async function listAllCourseReadingStats(
      FROM lessons
      GROUP BY course_id`
   );
-  const map = new Map<string, ReturnType<typeof buildCourseReadingStats>>();
+  const map = new Map<string, CourseReadingAggregateRow>();
   for (const row of res.rows) {
-    map.set(String(row.course_id), buildCourseReadingStats(row));
+    map.set(String(row.course_id), row);
   }
   return map;
 }
 
 async function getCourseReadingStats(
   courseId: string,
+  pdfReadingSeconds: number = 0,
   db: DbExecutor = getDb()
 ): Promise<ReturnType<typeof buildCourseReadingStats>> {
   const res = await db.query<CourseReadingAggregateRow>(
@@ -205,7 +214,7 @@ async function getCourseReadingStats(
      GROUP BY course_id`,
     [courseId]
   );
-  return buildCourseReadingStats(res.rows[0]);
+  return buildCourseReadingStats(res.rows[0], pdfReadingSeconds);
 }
 
 export function slugifyTopic(name: string): string {
@@ -309,12 +318,15 @@ export async function listCourses(
     db.query<Record<string, unknown>>(
       'SELECT * FROM courses ORDER BY created_at DESC'
     ),
-    listAllCourseReadingStats(db),
+    listAllCourseReadingAggregateRows(db),
   ]);
   return Promise.all(
     res.rows.map(async (row) => {
       const hydrated = hydrateCourse(row);
-      const stats = statsMap.get(hydrated.id) || buildCourseReadingStats();
+      const stats = buildCourseReadingStats(
+        statsMap.get(hydrated.id),
+        hydrated.pdf_reading_seconds
+      );
       return {
         ...hydrated,
         ...stats,
@@ -336,7 +348,7 @@ export async function getCourseById(
   const hydrated = hydrateCourse(res.rows[0]);
   const [topics, stats] = await Promise.all([
     listCourseTopics(courseId, db),
-    getCourseReadingStats(courseId, db),
+    getCourseReadingStats(courseId, hydrated.pdf_reading_seconds, db),
   ]);
   return {
     ...hydrated,
@@ -576,6 +588,29 @@ export async function deleteCourse(
 ): Promise<boolean> {
   const res = await db.query('DELETE FROM courses WHERE id = $1', [courseId]);
   return (res.rowCount || 0) > 0;
+}
+
+export async function recordCoursePdfReadingActivity(
+  courseId: string,
+  deltaSeconds: number,
+  db: DbExecutor = getDb()
+): Promise<CourseWithTopics | null> {
+  const safeDelta = Number.isFinite(deltaSeconds)
+    ? Math.min(3600, Math.max(0, Math.round(deltaSeconds)))
+    : 0;
+  const now = new Date().toISOString();
+
+  const res = await db.query(
+    `UPDATE courses
+     SET pdf_reading_seconds = COALESCE(pdf_reading_seconds, 0) + $1::integer,
+         pdf_last_read_at = CASE WHEN $1::integer > 0 THEN $2::timestamptz ELSE pdf_last_read_at END,
+         updated_at = $2::timestamptz
+     WHERE id = $3`,
+    [safeDelta, now, courseId]
+  );
+
+  if ((res.rowCount || 0) === 0) return null;
+  return getCourseById(courseId, db);
 }
 
 export async function listActiveCoursesDue(

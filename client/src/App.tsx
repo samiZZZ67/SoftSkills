@@ -312,7 +312,11 @@ export function App() {
 
               {activeTab === 'pdf' && hasPdfPreview && (
                 <div role="tabpanel" id="panel-pdf" aria-labelledby="tab-pdf">
-                  <PdfPreviewPanel course={ws.selectedCourse} />
+                  <PdfPreviewPanel
+                    course={ws.selectedCourse}
+                    onRecordPdfReading={ws.recordCoursePdfReading}
+                    onFlushPdfReading={ws.flushCoursePdfReading}
+                  />
                 </div>
               )}
 
@@ -347,6 +351,7 @@ export function App() {
                     course={ws.selectedCourse}
                     lessons={ws.lessons}
                     onPreviewLesson={setPreviewLesson}
+                    onOpenPdfPreview={hasPdfPreview ? () => activateTab('pdf') : undefined}
                   />
                 </div>
               )}

@@ -113,6 +113,8 @@ export const SCHEMA_SQL = `
     next_due_day INTEGER,
     next_delivery_at TIMESTAMPTZ,
     last_error TEXT,
+    pdf_reading_seconds INTEGER NOT NULL DEFAULT 0 CHECK (pdf_reading_seconds >= 0),
+    pdf_last_read_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   );
@@ -210,6 +212,12 @@ export const SCHEMA_SQL = `
 
   ALTER TABLE lessons
     ADD COLUMN IF NOT EXISTS last_read_at TIMESTAMPTZ;
+
+  ALTER TABLE courses
+    ADD COLUMN IF NOT EXISTS pdf_reading_seconds INTEGER NOT NULL DEFAULT 0;
+
+  ALTER TABLE courses
+    ADD COLUMN IF NOT EXISTS pdf_last_read_at TIMESTAMPTZ;
 
   DO $$
   DECLARE
