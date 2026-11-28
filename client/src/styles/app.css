@@ -189,7 +189,7 @@ textarea {
 }
 
 /* ==========================================================================
-   Main Workspace Layout & Collapsible / Hover-Expand Sidebar
+   Main Workspace Layout & Collapsible / Hover-Expand Sidebar (Zero z-index)
    ========================================================================== */
 
 .workspace {
@@ -205,17 +205,29 @@ textarea {
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
 }
 
+.sidebar-spacer {
+  grid-column: 1;
+  grid-row: 1;
+  width: var(--sidebar-rail-width);
+  pointer-events: none;
+}
+
+.workspace--pinned .sidebar-spacer {
+  width: var(--sidebar-width);
+}
+
 .sidebar {
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   width: var(--sidebar-rail-width);
-  position: sticky;
+  position: fixed;
   top: var(--topbar-height);
+  left: 0;
+  bottom: 0;
   height: calc(100vh - var(--topbar-height));
   overflow: hidden;
-  z-index: 45;
   transition:
     width var(--duration-base) var(--ease-out),
     box-shadow var(--duration-base) var(--ease-out);
@@ -226,13 +238,7 @@ textarea {
 }
 
 .sidebar--floating {
-  position: fixed;
-  top: var(--topbar-height);
-  left: 0;
-  bottom: 0;
   width: var(--sidebar-width);
-  height: calc(100vh - var(--topbar-height));
-  z-index: 55;
   box-shadow: var(--shadow-modal);
 }
 
@@ -452,6 +458,7 @@ textarea {
 /* Main Content Area */
 .workspace-main {
   grid-column: 2;
+  grid-row: 1;
   min-width: 0;
   padding: var(--space-6);
   display: flex;
@@ -2180,6 +2187,10 @@ textarea {
     grid-template-columns: 1fr;
   }
 
+  .sidebar-spacer {
+    display: none;
+  }
+
   .workspace-main {
     grid-column: 1;
   }
@@ -2203,7 +2214,6 @@ textarea {
     bottom: 0;
     height: calc(100vh - var(--topbar-height));
     width: min(304px, 86vw);
-    z-index: 75;
     transform: translateX(-100%);
     transition: transform var(--duration-slow) var(--ease-out);
     box-shadow: var(--shadow-modal);
@@ -2220,7 +2230,6 @@ textarea {
     position: fixed;
     inset: 0;
     background: var(--backdrop);
-    z-index: 74;
   }
 
   .schedule-override-box {

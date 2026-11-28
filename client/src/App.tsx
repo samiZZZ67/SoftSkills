@@ -142,10 +142,12 @@ export function App() {
   const handleHamburgerClick = useCallback(() => {
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setMobileSidebarOpen((v) => !v);
+    } else if (!isSidebarPinned) {
+      setIsSidebarHovered((v) => !v);
     } else {
       togglePinSidebar();
     }
-  }, [togglePinSidebar]);
+  }, [isSidebarPinned, togglePinSidebar]);
 
   function activateTab(tab: WorkspaceTab, moveFocus: boolean = false) {
     setActiveTab(tab);
@@ -414,20 +416,7 @@ export function App() {
       </div>
 
       <div className={`workspace ${isSidebarPinned ? 'workspace--pinned' : ''}`}>
-        <CourseSidebar
-          courses={ws.courses}
-          selectedCourseId={ws.selectedCourseId}
-          isLoading={ws.isLoadingCourses}
-          onSelectCourse={ws.selectCourse}
-          onOpenUpload={() => setIsUploadOpen(true)}
-          isPinned={isSidebarPinned}
-          isExpanded={isSidebarHovered}
-          onTogglePin={togglePinSidebar}
-          onMouseEnterSidebar={handleSidebarHoverEnter}
-          onMouseLeaveSidebar={handleSidebarHoverLeave}
-          mobileOpen={mobileSidebarOpen}
-          onCloseMobile={() => setMobileSidebarOpen(false)}
-        />
+        <div className="sidebar-spacer" aria-hidden="true" />
 
         <main className="workspace-main">
           <div className="workspace-content">
@@ -678,6 +667,21 @@ export function App() {
             )}
           </div>
         </main>
+
+        <CourseSidebar
+          courses={ws.courses}
+          selectedCourseId={ws.selectedCourseId}
+          isLoading={ws.isLoadingCourses}
+          onSelectCourse={ws.selectCourse}
+          onOpenUpload={() => setIsUploadOpen(true)}
+          isPinned={isSidebarPinned}
+          isExpanded={isSidebarHovered}
+          onTogglePin={togglePinSidebar}
+          onMouseEnterSidebar={handleSidebarHoverEnter}
+          onMouseLeaveSidebar={handleSidebarHoverLeave}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
+        />
       </div>
 
       {ws.banner && (
