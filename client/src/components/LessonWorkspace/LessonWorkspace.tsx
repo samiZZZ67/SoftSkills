@@ -131,14 +131,7 @@ export function LessonWorkspace({
                           onClick={() => onPreview(lesson)}
                           title={lesson.title}
                         >
-                          <span
-                            style={{
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                              maxWidth: '240px',
-                            }}
-                          >
+                          <span className="lesson-title-text">
                             {lesson.title}
                           </span>
                         </button>

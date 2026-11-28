@@ -1,4 +1,14 @@
-import { BookOpenCheck, Keyboard, KeyRound, Menu, MonitorDown, Moon, Sun } from 'lucide-react';
+import {
+  BookOpenCheck,
+  Keyboard,
+  KeyRound,
+  LogIn,
+  LogOut,
+  Menu,
+  MonitorDown,
+  Moon,
+  Sun,
+} from 'lucide-react';
 import type { ThemeMode } from '../../hooks/useTheme';
 import type { HealthStatus } from '../../types/course';
 
@@ -14,6 +24,11 @@ interface TopBarProps {
   onOpenShortcuts?: () => void;
   isPwaInstalled?: boolean;
   onInstallPwa?: () => void;
+  authenticated?: boolean;
+  authUsername?: string | null;
+  authLocked?: boolean;
+  onOpenLogin?: () => void;
+  onLogout?: () => void;
 }
 
 export function TopBar({
@@ -28,6 +43,11 @@ export function TopBar({
   onOpenShortcuts,
   isPwaInstalled = false,
   onInstallPwa,
+  authenticated = false,
+  authUsername = null,
+  authLocked = false,
+  onOpenLogin,
+  onLogout,
 }: TopBarProps) {
   const providerList = health
     ? [
@@ -42,7 +62,7 @@ export function TopBar({
   return (
     <header className="topbar">
       <div className="topbar-brand">
-        {onOpenMobileSidebar && (
+        {!authLocked && onOpenMobileSidebar && (
           <button
             type="button"
             className="btn btn-secondary btn-icon"
@@ -66,7 +86,7 @@ export function TopBar({
       </div>
 
       <div className="topbar-actions">
-        {providerSummary && (
+        {!authLocked && providerSummary && (
           <span
             className="provider-chip"
             title={
@@ -95,10 +115,10 @@ export function TopBar({
           </button>
         )}
 
-        {onOpenShortcuts && (
+        {!authLocked && onOpenShortcuts && (
           <button
             type="button"
-            className="btn btn-secondary btn-icon"
+            className="btn btn-secondary btn-icon topbar-shortcuts-btn"
             onClick={onOpenShortcuts}
             aria-label="Keyboard shortcuts"
             title="Keyboard shortcuts (?)"
@@ -124,19 +144,47 @@ export function TopBar({
           </button>
         )}
 
-        <button
-          type="button"
-          className="btn btn-secondary btn-icon"
-          onClick={onOpenKeysModal}
-          aria-label="Models & API Keys"
-          title={
-            health?.chatSetting && health?.generationSetting
-              ? `Models & Keys (M) · Chat: ${health.chatSetting.model} · Gen: ${health.generationSetting.model}`
-              : 'Models & API Keys (M)'
-          }
-        >
-          <KeyRound size={16} aria-hidden="true" />
-        </button>
+        {!authLocked && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onOpenKeysModal}
+            aria-label="Models & API Keys"
+            title={
+              health?.chatSetting && health?.generationSetting
+                ? `Models & Keys (M) · Chat: ${health.chatSetting.model} · Gen: ${health.generationSetting.model}`
+                : 'Models & API Keys (M)'
+            }
+          >
+            <KeyRound size={16} aria-hidden="true" />
+          </button>
+        )}
+
+        {authenticated ? (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm topbar-auth-btn"
+            onClick={onLogout}
+            aria-label={`Log out (${authUsername || 'user'})`}
+            title={`Signed in as ${authUsername || 'user'} · Log out`}
+          >
+            <LogOut size={15} aria-hidden="true" />
+            <span className="topbar-auth-label">{authUsername || 'Logout'}</span>
+          </button>
+        ) : (
+          onOpenLogin && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm topbar-auth-btn"
+              onClick={onOpenLogin}
+              aria-label="Login"
+              title="Login with username and master password"
+            >
+              <LogIn size={15} aria-hidden="true" />
+              <span>Login</span>
+            </button>
+          )
+        )}
       </div>
     </header>
   );

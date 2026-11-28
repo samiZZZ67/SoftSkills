@@ -190,3 +190,11 @@ export interface ChatMessage {
   content: string;
   model?: string;
 }
+
+export interface AuthStatusInfo {
+  authRequired: boolean;
+  authConfigured: boolean;
+  authenticated: boolean;
+  username: string | null;
+  envControlled: boolean;
+}

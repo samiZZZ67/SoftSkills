@@ -164,11 +164,14 @@ export const env = {
     .trim()
     .replace(/^\/+|\/+$/g, ''),
 
-  // CORS & Cron Auth
+  // CORS, Cron & Master User Auth
   corsAllowedOrigins: parseOrigins(
     process.env.CORS_ALLOWED_ORIGINS || process.env.FRONTEND_URL || ''
   ),
   cronSecret: (process.env.CRON_SECRET || '').trim(),
+  authUsername: (process.env.AUTH_USERNAME || '').trim(),
+  authMasterPassword: (process.env.AUTH_MASTER_PASSWORD || '').trim(),
+  authTokenSecret: (process.env.AUTH_TOKEN_SECRET || '').trim(),
 
   // Extraction & Scheduling
   pythonBin: (process.env.PYTHON_BIN || '').trim(),

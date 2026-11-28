@@ -15,11 +15,13 @@ import {
   listAiKeys,
 } from './db/geminiKeyRepo.js';
 import { aiChatRouter } from './routes/aiChat.js';
+import { authRouter } from './routes/auth.js';
 import { coursesRouter } from './routes/courses.js';
 import { geminiKeysRouter } from './routes/geminiKeys.js';
 import { internalCronRouter } from './routes/internalCron.js';
 import { lessonsRouter } from './routes/lessons.js';
 import { telegramRouter } from './routes/telegram.js';
+import { getAuthStatusForRequest } from './services/authService.js';
 import { getStorage } from './storage/cloudinaryStorage.js';
 
 let loggedDefaultProdCorsWarning = false;
@@ -174,12 +176,27 @@ export function createApp(): express.Express {
     res.status(204).end();
   });
 
-  app.use('/api/courses', coursesRouter);
-  app.use('/api/lessons', lessonsRouter);
-  app.use('/api/telegram', telegramRouter);
-  app.use('/api/gemini-keys', geminiKeysRouter);
-  app.use('/api/ai-keys', geminiKeysRouter);
-  app.use('/api/ai', aiChatRouter);
+  app.use('/api/auth', authRouter);
+
+  const requireUserAuth: express.RequestHandler = async (req, res, next) => {
+    try {
+      const authStatus = await getAuthStatusForRequest(req);
+      if (authStatus.authRequired && !authStatus.authenticated) {
+        res.status(401).json({ error: 'Authentication required. Please log in.' });
+        return;
+      }
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  app.use('/api/courses', requireUserAuth, coursesRouter);
+  app.use('/api/lessons', requireUserAuth, lessonsRouter);
+  app.use('/api/telegram', requireUserAuth, telegramRouter);
+  app.use('/api/gemini-keys', requireUserAuth, geminiKeysRouter);
+  app.use('/api/ai-keys', requireUserAuth, geminiKeysRouter);
+  app.use('/api/ai', requireUserAuth, aiChatRouter);
   app.use('/api/internal/cron', internalCronRouter);
 
   app.use('/api', (_req, res) => {

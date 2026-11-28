@@ -23,7 +23,7 @@ export interface BusyLessonAction {
   action: 'regenerate' | 'send' | 'resend';
 }
 
-export function useCourseWorkspace() {
+export function useCourseWorkspace(enabled: boolean = true) {
   const [courses, setCourses] = useState<Course[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
@@ -146,7 +146,18 @@ export function useCourseWorkspace() {
   );
 
   useEffect(() => {
+    if (!enabled) {
+      setIsLoadingCourses(false);
+      setCourses([]);
+      setSelectedCourseId(null);
+      setSelectedCourse(null);
+      setLessons([]);
+      setDeliveryLogs([]);
+      return;
+    }
+
     let cancelled = false;
+    setIsLoadingCourses(true);
     async function boot() {
       try {
         const coursesRes = await api.listCourses();
@@ -173,7 +184,7 @@ export function useCourseWorkspace() {
       cancelled = true;
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     };
-  }, [notify, refreshCourseDetail]);
+  }, [enabled, notify, refreshCourseDetail]);
 
   useEffect(() => {
     if (!selectedCourse) return;

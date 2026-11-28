@@ -1,5 +1,6 @@
 import type {
   AiProvider,
+  AuthStatusInfo,
   ChatMessage,
   Course,
   CourseTopic,
@@ -14,6 +15,48 @@ import type {
   TaskModelSetting,
   TelegramGroupVerification,
 } from '../types/course';
+
+const AUTH_TOKEN_KEY = 'course-telegram-auth-token';
+
+export function getStoredAuthToken(): string | null {
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAuthToken(token: string): void {
+  try {
+    window.localStorage.setItem(AUTH_TOKEN_KEY, token);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearStoredAuthToken(): void {
+  try {
+    window.localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function withAuthHeaders(headersInit?: HeadersInit): Headers {
+  const headers = new Headers(headersInit);
+  const token = getStoredAuthToken();
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  return headers;
+}
+
+function appendAuthQuery(urlStr: string): string {
+  const token = getStoredAuthToken();
+  if (!token) return urlStr;
+  const sep = urlStr.includes('?') ? '&' : '?';
+  return `${urlStr}${sep}token=${encodeURIComponent(token)}`;
+}
 
 function resolveApiBaseUrl(rawValue: string | undefined): string {
   const trimmed = (rawValue || '').trim().replace(/\/+$/, '');
@@ -95,9 +138,14 @@ async function requestJson<T>(
   const maxAttempts = method === 'GET' ? 3 : 1;
   let response: Response | null = null;
 
+  const fetchInit: RequestInit = {
+    ...init,
+    headers: withAuthHeaders(init?.headers),
+  };
+
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      response = await fetch(apiUrl(endpointPath), init);
+      response = await fetch(apiUrl(endpointPath), fetchInit);
     } catch {
       if (attempt < maxAttempts) {
         await waitMs(attempt * 2000);
@@ -134,6 +182,13 @@ async function requestJson<T>(
   }
 
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      !endpointPath.startsWith('/api/auth/login') &&
+      typeof window !== 'undefined'
+    ) {
+      window.dispatchEvent(new CustomEvent('ctg:auth-required'));
+    }
     const payloadError = (payload as { error?: string } | null)?.error;
     if (payloadError) {
       throw new ApiError(payloadError, response.status);
@@ -163,6 +218,32 @@ async function requestJson<T>(
 }
 
 export const api = {
+  getAuthStatus(): Promise<AuthStatusInfo> {
+    return requestJson<AuthStatusInfo>('/api/auth/status');
+  },
+
+  login(
+    username: string,
+    password: string
+  ): Promise<{
+    token: string;
+    username: string;
+    authRequired: boolean;
+    authConfigured: boolean;
+    authenticated: boolean;
+    createdInitial: boolean;
+  }> {
+    return requestJson('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+  },
+
+  logout(): Promise<{ ok: boolean }> {
+    return requestJson('/api/auth/logout', { method: 'POST' });
+  },
+
   getHealth(): Promise<HealthStatus> {
     return requestJson<HealthStatus>('/api/health');
   },
@@ -192,7 +273,7 @@ export const api = {
   },
 
   getCoursePdfUrl(courseId: string): string {
-    return apiUrl(`/api/courses/${encodeURIComponent(courseId)}/pdf`);
+    return appendAuthQuery(apiUrl(`/api/courses/${encodeURIComponent(courseId)}/pdf`));
   },
 
   recordCoursePdfReading(
@@ -216,7 +297,10 @@ export const api = {
     let response: Response | null = null;
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
-        response = await fetch(apiUrl(endpointPath), { signal });
+        response = await fetch(apiUrl(endpointPath), {
+          signal,
+          headers: withAuthHeaders(),
+        });
       } catch (err) {
         if (signal?.aborted) throw err;
         if (attempt < 3) {
@@ -368,7 +452,9 @@ export const api = {
   },
 
   getLessonMarkdownUrl(lessonId: string): string {
-    return apiUrl(`/api/lessons/${encodeURIComponent(lessonId)}/markdown`);
+    return appendAuthQuery(
+      apiUrl(`/api/lessons/${encodeURIComponent(lessonId)}/markdown`)
+    );
   },
 
   recordLessonReading(
