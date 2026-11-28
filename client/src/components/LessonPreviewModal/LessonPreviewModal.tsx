@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, RefreshCw, X } from 'lucide-react';
+import { Download, Maximize2, Minimize2, RefreshCw, X } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../../api/client';
@@ -17,6 +17,7 @@ export function LessonPreviewModal({ lesson, onClose }: LessonPreviewModalProps)
   const [content, setContent] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isExpanded, setIsExpanded] = useState(false);
 
   useDialogFocus(Boolean(lesson), dialogRef, closeBtnRef, onClose, true);
 
@@ -39,6 +40,7 @@ export function LessonPreviewModal({ lesson, onClose }: LessonPreviewModalProps)
     if (!lesson) {
       setContent('');
       setError(null);
+      setIsExpanded(false);
       return;
     }
     if (lesson.markdown_content) {
@@ -52,7 +54,7 @@ export function LessonPreviewModal({ lesson, onClose }: LessonPreviewModalProps)
 
   return (
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop ${isExpanded ? 'modal-backdrop--expanded' : ''}`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="preview-modal-title"
@@ -60,26 +62,49 @@ export function LessonPreviewModal({ lesson, onClose }: LessonPreviewModalProps)
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div ref={dialogRef} className="modal-card modal-card--wide">
+      <div
+        ref={dialogRef}
+        className={`modal-card ${
+          isExpanded ? 'modal-card--fullscreen' : 'modal-card--wide'
+        }`}
+      >
         <div className="modal-header">
-          <div>
+          <div style={{ minWidth: 0 }}>
             <h2 id="preview-modal-title" className="panel-title">
               Day {lesson.study_day}: {lesson.title}
             </h2>
             <p className="panel-subtitle mono">
-              {lesson.filename} · Topic: {lesson.course_topic_name} (#
+              {lesson.filename} · {lesson.course_topic_name} (#
               {lesson.message_thread_id ?? 'unmapped'})
             </p>
           </div>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            className="btn btn-ghost btn-sm"
-            aria-label="Close lesson preview"
-            onClick={onClose}
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              aria-label={isExpanded ? 'Collapse Markdown reader' : 'Expand Markdown reader'}
+              aria-pressed={isExpanded}
+              title={isExpanded ? 'Collapse view' : 'Expand to full screen'}
+              onClick={() => setIsExpanded((v) => !v)}
+            >
+              {isExpanded ? (
+                <Minimize2 size={13} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={13} aria-hidden="true" />
+              )}
+              <span>{isExpanded ? 'Collapse' : 'Expand'}</span>
+            </button>
+            <button
+              ref={closeBtnRef}
+              type="button"
+              className="btn btn-ghost btn-xs btn-icon"
+              aria-label="Close lesson preview"
+              title="Close"
+              onClick={onClose}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         <div className="modal-body">
@@ -107,7 +132,16 @@ export function LessonPreviewModal({ lesson, onClose }: LessonPreviewModalProps)
             </div>
           ) : (
             <article className="markdown-body">
-              <Markdown remarkPlugins={[remarkGfm]}>
+              <Markdown
+                remarkPlugins={[remarkGfm]}
+                components={{
+                  table: ({ children, ...props }) => (
+                    <div className="markdown-body-table-wrap">
+                      <table {...props}>{children}</table>
+                    </div>
+                  ),
+                }}
+              >
                 {content || '_Lesson content is empty._'}
               </Markdown>
             </article>
@@ -116,15 +150,25 @@ export function LessonPreviewModal({ lesson, onClose }: LessonPreviewModalProps)
 
         <div className="modal-footer">
           <a
-            className="btn btn-secondary"
+            className="btn btn-secondary btn-sm"
             href={api.getLessonMarkdownUrl(lesson.id)}
             download={lesson.filename}
             style={{ textDecoration: 'none' }}
           >
-            <Download size={15} aria-hidden="true" />
-            <span>Download {lesson.filename}</span>
+            <Download size={14} aria-hidden="true" />
+            <span>Download</span>
           </a>
-          <button type="button" className="btn btn-primary" onClick={onClose}>
+          {isExpanded && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setIsExpanded(false)}
+            >
+              <Minimize2 size={13} aria-hidden="true" />
+              <span>Collapse</span>
+            </button>
+          )}
+          <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
             Close
           </button>
         </div>

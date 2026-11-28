@@ -8,7 +8,15 @@ const __dirname = path.dirname(__filename);
 export const ROOT_DIR = path.resolve(__dirname, '../../..');
 dotenv.config({ path: path.join(ROOT_DIR, '.env') });
 
-export function parseEnvApiKeys(
+export const SUPPORTED_GROQ_MODELS = [
+  { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile' },
+  { id: 'openai/gpt-oss-120b', label: 'OpenAI GPT-OSS 120B' },
+  { id: 'openai/gpt-oss-20b', label: 'OpenAI GPT-OSS 20B' },
+  { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant' },
+] as const;
+
+export function parseProviderEnvApiKeys(
+  prefix: 'GEMINI_API_KEY' | 'GROQ_API_KEY',
   sourceEnv: NodeJS.ProcessEnv = process.env
 ): string[] {
   const keys: string[] = [];
@@ -19,25 +27,38 @@ export function parseEnvApiKeys(
     }
   };
 
-  if (sourceEnv.GEMINI_API_KEY) {
-    addKey(sourceEnv.GEMINI_API_KEY);
+  if (sourceEnv[prefix]) {
+    addKey(sourceEnv[prefix]!);
   }
 
+  const numberedRegex = new RegExp(`^${prefix}_(\\d+)$`, 'i');
   const numberedVars = Object.entries(sourceEnv)
-    .filter(([name, value]) => /^GEMINI_API_KEY_(\d+)$/i.test(name) && Boolean(value?.trim()))
+    .filter(([name, value]) => numberedRegex.test(name) && Boolean(value?.trim()))
     .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
 
   for (const [, value] of numberedVars) {
     if (value) addKey(value);
   }
 
-  const extra = (sourceEnv.GEMINI_API_KEYS || '').trim();
+  const extra = (sourceEnv[`${prefix}S`] || '').trim();
   if (extra) {
     for (const part of extra.split(/[\s,;]+/)) {
       addKey(part);
     }
   }
   return keys;
+}
+
+export function parseEnvApiKeys(
+  sourceEnv: NodeJS.ProcessEnv = process.env
+): string[] {
+  return parseProviderEnvApiKeys('GEMINI_API_KEY', sourceEnv);
+}
+
+export function parseEnvGroqKeys(
+  sourceEnv: NodeJS.ProcessEnv = process.env
+): string[] {
+  return parseProviderEnvApiKeys('GROQ_API_KEY', sourceEnv);
 }
 
 export function normalizeCorsOrigin(raw: string): string | null {
@@ -91,10 +112,12 @@ export const env = {
   databaseUrl,
   databaseDirectUrl,
 
-  // Gemini AI
+  // Gemini & Groq AI
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
   geminiApiKeys: parseEnvApiKeys(),
   geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim(),
+  groqApiKeys: parseEnvGroqKeys(),
+  groqModel: (process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim(),
   geminiKeyEncryptionSecret: (
     process.env.GEMINI_KEY_ENCRYPTION_SECRET || ''
   ).trim(),
@@ -103,7 +126,9 @@ export const env = {
   telegramBotToken: (process.env.TELEGRAM_BOT_TOKEN || '').trim(),
 
   // Cloudinary Storage
-  cloudinaryCloudName: (process.env.CLOUDINARY_CLOUD_NAME || '').trim(),
+  cloudinaryCloudName: (process.env.CLOUDINARY_CLOUD_NAME || '')
+    .trim()
+    .replace(/^@+/, ''),
   cloudinaryApiKey: (process.env.CLOUDINARY_API_KEY || '').trim(),
   cloudinaryApiSecret: (process.env.CLOUDINARY_API_SECRET || '').trim(),
   cloudinaryBaseFolder: (

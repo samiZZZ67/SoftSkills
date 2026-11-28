@@ -5,9 +5,10 @@ import {
   Loader2,
   PauseCircle,
   PlayCircle,
+  Repeat,
   Send,
 } from 'lucide-react';
-import type { CourseStatus, LessonStatus } from '../../types/course';
+import type { CourseStatus, DeliveryMode, LessonStatus } from '../../types/course';
 
 type Variant = 'success' | 'info' | 'warning' | 'danger' | 'neutral';
 
@@ -41,7 +42,7 @@ export function CourseStatusBadge({ status }: { status: CourseStatus }) {
   return (
     <span className={`status-badge status-badge--${variant}`}>
       <Icon
-        size={13}
+        size={12}
         aria-hidden="true"
         className={status === 'generating' ? 'spin' : undefined}
       />
@@ -50,12 +51,37 @@ export function CourseStatusBadge({ status }: { status: CourseStatus }) {
   );
 }
 
-export function LessonStatusBadge({ status }: { status: LessonStatus }) {
+export function LessonStatusBadge({
+  status,
+  deliveryMode,
+}: {
+  status: LessonStatus;
+  deliveryMode?: DeliveryMode | null;
+}) {
+  if (status === 'delivered' && deliveryMode === 'manual_resend') {
+    return (
+      <span
+        className="status-badge status-badge--info"
+        title="Delivered earlier and manually resent"
+      >
+        <Repeat size={12} aria-hidden="true" />
+        <span>Resent</span>
+      </span>
+    );
+  }
+
   const { label, variant, Icon } = LESSON_META[status];
+  const tip =
+    status === 'delivered' && deliveryMode === 'manual_override'
+      ? 'First-time delivery (manual)'
+      : status === 'delivered' && deliveryMode === 'scheduled'
+        ? 'First-time delivery (scheduled)'
+        : undefined;
+
   return (
-    <span className={`status-badge status-badge--${variant}`}>
+    <span className={`status-badge status-badge--${variant}`} title={tip}>
       <Icon
-        size={13}
+        size={12}
         aria-hidden="true"
         className={status === 'generating' ? 'spin' : undefined}
       />

@@ -1,41 +1,52 @@
-import { Eye, Loader2, RefreshCw, Send } from 'lucide-react';
+import { Eye, Loader2, RefreshCw, Repeat, Send } from 'lucide-react';
 import type { BusyLessonAction } from '../../hooks/useCourseWorkspace';
-import type { Lesson } from '../../types/course';
+import type { DeliveryLog, Lesson } from '../../types/course';
 import { LessonStatusBadge } from '../StatusBadge/StatusBadge';
 
 interface LessonWorkspaceProps {
   lessons: Lesson[];
+  deliveryLogs: DeliveryLog[];
   busyLesson: BusyLessonAction | null;
   isCourseGenerating: boolean;
   onPreview: (lesson: Lesson) => void;
   onRegenerate: (lesson: Lesson) => void;
   onSendNow: (lesson: Lesson) => void;
+  onResend: (lesson: Lesson) => void;
 }
 
 export function LessonWorkspace({
   lessons,
+  deliveryLogs,
   busyLesson,
   isCourseGenerating,
   onPreview,
   onRegenerate,
   onSendNow,
+  onResend,
 }: LessonWorkspaceProps) {
   if (lessons.length === 0) {
     return (
       <section className="panel" aria-label="Generated lessons">
-        <div className="empty-state" style={{ border: 0, padding: '2rem 1rem' }}>
+        <div className="empty-state" style={{ border: 0, padding: '1.5rem 1rem' }}>
           <h3 className="empty-state-title">No daily lessons yet</h3>
           <p className="empty-state-desc" style={{ marginBottom: 0 }}>
-            Click <strong>Generate &amp; Start</strong> to create your daily lessons.
+            Click <strong>Generate &amp; Start</strong> above to build lessons.
           </p>
         </div>
       </section>
     );
   }
 
+  const sentCounts = new Map<string, number>();
+  for (const log of deliveryLogs) {
+    if (log.lesson_id && log.status === 'delivered') {
+      sentCounts.set(log.lesson_id, (sentCounts.get(log.lesson_id) || 0) + 1);
+    }
+  }
+
   return (
     <section className="panel" aria-labelledby="lessons-table-heading">
-      <div className="panel-header" style={{ padding: '0.625rem 0.875rem' }}>
+      <div className="panel-header">
         <h2 id="lessons-table-heading" className="panel-title">
           Lessons ({lessons.length})
         </h2>
@@ -45,11 +56,11 @@ export function LessonWorkspace({
         <table className="data-table data-table--compact">
           <thead>
             <tr>
-              <th scope="col" style={{ width: '56px' }}>Day</th>
+              <th scope="col" style={{ width: '52px' }}>Day</th>
               <th scope="col">Lesson</th>
               <th scope="col" style={{ width: '130px' }}>Topic</th>
-              <th scope="col" style={{ width: '110px' }}>Status</th>
-              <th scope="col" style={{ width: '148px', textAlign: 'right' }}>Actions</th>
+              <th scope="col" style={{ width: '122px' }}>Status</th>
+              <th scope="col" style={{ width: '156px', textAlign: 'right' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -60,17 +71,23 @@ export function LessonWorkspace({
                 (isRowBusy && busyLesson?.action === 'regenerate');
               const isSending =
                 lesson.status === 'sending' ||
-                (isRowBusy && busyLesson?.action === 'send');
+                (isRowBusy &&
+                  (busyLesson?.action === 'send' || busyLesson?.action === 'resend'));
               const anyBusy = busyLesson !== null;
               const hasContent = Boolean(
                 lesson.has_content || lesson.markdown_content
               );
               const canPreview = hasContent;
-              const canSend =
+              const canSendFirst =
                 !anyBusy &&
                 !isCourseGenerating &&
                 hasContent &&
                 (lesson.status === 'ready' || lesson.status === 'failed');
+              const canResend =
+                !anyBusy &&
+                !isCourseGenerating &&
+                hasContent &&
+                lesson.status === 'delivered';
 
               const pagesText =
                 lesson.source_pages.length > 0
@@ -81,6 +98,8 @@ export function LessonWorkspace({
                     }`
                   : '';
 
+              const sentCount = sentCounts.get(lesson.id) || (lesson.status === 'delivered' ? 1 : 0);
+
               return (
                 <tr key={lesson.id}>
                   <td className="mono" style={{ fontWeight: 600, fontSize: '0.8125rem' }}>
@@ -88,7 +107,7 @@ export function LessonWorkspace({
                   </td>
 
                   <td style={{ maxWidth: '340px' }}>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.45rem', flexWrap: 'wrap' }}>
                       <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--accent-primary)', fontWeight: 600 }}>
                         {lesson.filename}
                       </span>
@@ -121,17 +140,37 @@ export function LessonWorkspace({
                     )}
                   </td>
 
-                  <td style={{ fontSize: '0.8125rem' }}>
+                  <td style={{ fontSize: '0.78rem' }}>
                     <span>{lesson.course_topic_name}</span>
                     {lesson.message_thread_id ? (
-                      <span className="mono" style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '0.25rem' }}>
+                      <span className="mono" style={{ color: 'var(--text-muted)', fontSize: '0.72rem', marginLeft: '0.25rem' }}>
                         #{lesson.message_thread_id}
                       </span>
                     ) : null}
                   </td>
 
-                  <td title={lesson.delivered_at ? `Delivered ${new Date(lesson.delivered_at).toLocaleString()}` : undefined}>
-                    <LessonStatusBadge status={lesson.status} />
+                  <td
+                    title={
+                      lesson.delivered_at
+                        ? `Last sent ${new Date(lesson.delivered_at).toLocaleString()}`
+                        : undefined
+                    }
+                  >
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                      <LessonStatusBadge
+                        status={lesson.status}
+                        deliveryMode={lesson.delivery_mode}
+                      />
+                      {sentCount > 1 && (
+                        <span
+                          className="mono"
+                          style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}
+                          title={`Sent ${sentCount} times total`}
+                        >
+                          {sentCount}x
+                        </span>
+                      )}
+                    </div>
                   </td>
 
                   <td>
@@ -144,7 +183,7 @@ export function LessonWorkspace({
                         title={`Preview ${lesson.filename}`}
                         aria-label={`Preview ${lesson.filename}`}
                       >
-                        <Eye size={13} aria-hidden="true" />
+                        <Eye size={12} aria-hidden="true" />
                       </button>
 
                       <button
@@ -157,28 +196,47 @@ export function LessonWorkspace({
                         aria-label={`Regenerate ${lesson.filename}`}
                       >
                         {isRegenerating ? (
-                          <Loader2 size={13} className="spin" aria-hidden="true" />
+                          <Loader2 size={12} className="spin" aria-hidden="true" />
                         ) : (
-                          <RefreshCw size={13} aria-hidden="true" />
+                          <RefreshCw size={12} aria-hidden="true" />
                         )}
                       </button>
 
-                      {lesson.status !== 'delivered' && (
+                      {lesson.status === 'delivered' ||
+                      (isRowBusy && busyLesson?.action === 'resend') ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs"
+                          disabled={!canResend || isSending}
+                          aria-busy={isSending}
+                          onClick={() => onResend(lesson)}
+                          title={`Manually resend ${lesson.filename} to Telegram`}
+                          aria-label={`Resend ${lesson.filename}`}
+                        >
+                          {isSending ? (
+                            <Loader2 size={11} className="spin" aria-hidden="true" />
+                          ) : (
+                            <Repeat size={11} aria-hidden="true" />
+                          )}
+                          <span>{isSending ? 'Sending...' : 'Resend'}</span>
+                        </button>
+                      ) : (
                         <button
                           type="button"
                           className="btn btn-primary btn-xs"
-                          disabled={!canSend}
+                          disabled={!canSendFirst}
                           aria-busy={isSending}
                           onClick={() => onSendNow(lesson)}
+                          title={`Send ${lesson.filename} to Telegram now`}
                           aria-label={`Send ${lesson.filename} now`}
                         >
                           {isSending ? (
-                            <Loader2 size={12} className="spin" aria-hidden="true" />
+                            <Loader2 size={11} className="spin" aria-hidden="true" />
                           ) : (
-                            <Send size={12} aria-hidden="true" />
+                            <Send size={11} aria-hidden="true" />
                           )}
                           <span>
-                            {isSending ? '...' : lesson.status === 'failed' ? 'Retry' : 'Send'}
+                            {isSending ? 'Sending...' : lesson.status === 'failed' ? 'Retry' : 'Send'}
                           </span>
                         </button>
                       )}

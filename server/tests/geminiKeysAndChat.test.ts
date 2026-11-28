@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
-import { setGeminiExecutorForTest } from '../src/ai/geminiClient.js';
+import {
+  generateWithGemini,
+  setGeminiExecutorForTest,
+  setGroqExecutorForTest,
+} from '../src/ai/geminiClient.js';
 import { createApp } from '../src/app.js';
-import { env, parseEnvApiKeys } from '../src/config/env.js';
+import {
+  env,
+  parseEnvApiKeys,
+  parseEnvGroqKeys,
+} from '../src/config/env.js';
 import { setDbExecutorForTest } from '../src/db/connection.js';
 import {
+  addAiKey,
   addGeminiKey,
   decryptApiKey,
   getGeminiKeyById,
@@ -14,7 +23,6 @@ import {
   sanitizeErrorMessage,
   selectCandidateGeminiKeys,
 } from '../src/db/geminiKeyRepo.js';
-import { generateWithGemini } from '../src/ai/geminiClient.js';
 import { setStorageForTest } from '../src/storage/cloudinaryStorage.js';
 import { InMemoryPgExecutor, InMemoryStorageBackend } from './testDoubles.js';
 
@@ -23,6 +31,7 @@ const storage = new InMemoryStorageBackend();
 
 env.geminiApiKey = '';
 env.geminiApiKeys = [];
+env.groqApiKeys = [];
 env.geminiKeyEncryptionSecret = 'test-encryption-secret-32-chars-minimum';
 env.nodeEnv = 'test';
 
@@ -36,6 +45,7 @@ const baseUrl = `http://127.0.0.1:${port}`;
 
 test.after(() => {
   setGeminiExecutorForTest(null);
+  setGroqExecutorForTest(null);
   server.closeAllConnections?.();
   server.close();
   setDbExecutorForTest(null);
@@ -191,4 +201,96 @@ test('parseEnvApiKeys collects GEMINI_API_KEY, GEMINI_API_KEY_1..N, and GEMINI_A
     'key-ten',
     'key-extra',
   ]);
+
+  const parsedGroq = parseEnvGroqKeys({
+    GROQ_API_KEY: 'gsk_primary',
+    GROQ_API_KEY_1: 'gsk_one',
+    GROQ_API_KEYS: 'gsk_one, gsk_extra',
+  });
+  assert.deepEqual(parsedGroq, ['gsk_primary', 'gsk_one', 'gsk_extra']);
+});
+
+test('Gemini quota exhaustion automatically rotates Gemini keys then falls back to Groq key rotation with model selection', async () => {
+  const g1 = await addAiKey({
+    provider: 'gemini',
+    apiKey: 'AIzaSyGeminiExhaustedKey111111111',
+    label: 'Gemini 1',
+  });
+  const q1 = await addAiKey({
+    provider: 'groq',
+    apiKey: 'gsk_GroqExhaustedKeyOne11111111111',
+    label: 'Groq 1',
+  });
+  const q2 = await addAiKey({
+    provider: 'groq',
+    apiKey: 'gsk_GroqHealthyKeyTwo2222222222222',
+    label: 'Groq 2',
+  });
+
+  // Switch Groq model via HTTP endpoint and verify key masking/redaction
+  const settingsRes = await fetch(`${baseUrl}/api/ai-keys/settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ groqModel: 'openai/gpt-oss-120b' }),
+  });
+  assert.equal(settingsRes.status, 200);
+  const settingsJson = (await settingsRes.json()) as { groqModel: string };
+  assert.equal(settingsJson.groqModel, 'openai/gpt-oss-120b');
+
+  const redactedGroq = sanitizeErrorMessage(
+    'Failed gsk_GroqHealthyKeyTwo2222222222222 with Bearer gsk_AnotherSecretToken12345'
+  );
+  assert.doesNotMatch(redactedGroq, /gsk_/);
+
+  const trace: string[] = [];
+  setGeminiExecutorForTest(async ({ apiKey }) => {
+    trace.push(`gemini:${apiKey.slice(-4)}`);
+    throw new Error('429 RESOURCE_EXHAUSTED: Gemini quota exhausted');
+  });
+  setGroqExecutorForTest(async ({ apiKey, model }) => {
+    trace.push(`groq:${apiKey.slice(-4)}:${model}`);
+    if (apiKey.includes('ExhaustedKeyOne')) {
+      throw new Error('Groq HTTP 429: rate_limit_exceeded TPM exceeded');
+    }
+    return 'Generated via Groq fallback key 2';
+  });
+
+  try {
+    const output = await generateWithGemini({
+      systemInstruction: 'sys',
+      prompt: 'Explain flexbox',
+    });
+    assert.equal(output, 'Generated via Groq fallback key 2');
+    assert.deepEqual(trace, [
+      'gemini:1111',
+      'groq:1111:openai/gpt-oss-120b',
+      'groq:2222:openai/gpt-oss-120b',
+    ]);
+
+    const listRes = await fetch(`${baseUrl}/api/ai-keys`);
+    assert.equal(listRes.status, 200);
+    const listJson = (await listRes.json()) as {
+      groqModel: string;
+      keys: Array<{ id: string; provider: string; status: string }>;
+    };
+    assert.equal(listJson.groqModel, 'openai/gpt-oss-120b');
+    assert.equal(
+      listJson.keys.find((k) => k.id === g1.id)?.status,
+      'rate_limited'
+    );
+    assert.equal(
+      listJson.keys.find((k) => k.id === q1.id)?.status,
+      'rate_limited'
+    );
+    assert.equal(
+      listJson.keys.find((k) => k.id === q2.id)?.status,
+      'active'
+    );
+  } finally {
+    setGeminiExecutorForTest(null);
+    setGroqExecutorForTest(null);
+    await removeGeminiKey(g1.id);
+    await removeGeminiKey(q1.id);
+    await removeGeminiKey(q2.id);
+  }
 });

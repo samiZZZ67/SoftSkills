@@ -4,7 +4,11 @@ import cors from 'cors';
 import express from 'express';
 import { env, normalizeCorsOrigin } from './config/env.js';
 import { checkDatabaseHealth } from './db/connection.js';
-import { hasAnyConfiguredKey } from './db/geminiKeyRepo.js';
+import {
+  getSelectedGroqModel,
+  hasAnyConfiguredKey,
+  listAiKeys,
+} from './db/geminiKeyRepo.js';
 import { aiChatRouter } from './routes/aiChat.js';
 import { coursesRouter } from './routes/courses.js';
 import { geminiKeysRouter } from './routes/geminiKeys.js';
@@ -129,17 +133,27 @@ export function createApp(): express.Express {
     _req: express.Request,
     res: express.Response
   ) => {
-    const [dbOk, geminiOk] = await Promise.all([
+    const [dbOk, aiOk, groqModel, keys] = await Promise.all([
       checkDatabaseHealth(),
       hasAnyConfiguredKey(),
+      getSelectedGroqModel(),
+      listAiKeys().catch(() => []),
     ]);
+    const geminiCount = keys.filter(
+      (k) => k.provider === 'gemini' && (k.status === 'active' || k.status === 'rate_limited')
+    ).length;
+    const groqCount = keys.filter(
+      (k) => k.provider === 'groq' && (k.status === 'active' || k.status === 'rate_limited')
+    ).length;
     const status = dbOk ? 200 : 503;
     res.status(status).json({
       ok: dbOk,
       database: dbOk ? 'connected' : 'unreachable',
       cloudinaryConfigured: getStorage().isConfigured(),
-      geminiConfigured: geminiOk,
+      geminiConfigured: geminiCount > 0 || aiOk,
       geminiModel: env.geminiModel,
+      groqConfigured: groqCount > 0 || env.groqApiKeys.length > 0,
+      groqModel,
       telegramConfigured: Boolean(env.telegramBotToken),
       defaultTimezone: env.defaultTimezone,
     });
@@ -155,6 +169,7 @@ export function createApp(): express.Express {
   app.use('/api/lessons', lessonsRouter);
   app.use('/api/telegram', telegramRouter);
   app.use('/api/gemini-keys', geminiKeysRouter);
+  app.use('/api/ai-keys', geminiKeysRouter);
   app.use('/api/ai', aiChatRouter);
   app.use('/api/internal/cron', internalCronRouter);
 

@@ -145,7 +145,7 @@ export const SCHEMA_SQL = `
     prerequisite_summary TEXT NOT NULL DEFAULT '',
     has_content BOOLEAN NOT NULL DEFAULT FALSE,
     status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'generating', 'ready', 'sending', 'delivered', 'failed')),
-    delivery_mode TEXT CHECK (delivery_mode IN ('scheduled', 'manual_override', 'retry')),
+    delivery_mode TEXT CHECK (delivery_mode IN ('scheduled', 'manual_override', 'manual_resend', 'retry')),
     retry_count INTEGER NOT NULL DEFAULT 0,
     next_retry_at TIMESTAMPTZ,
     last_error TEXT,
@@ -165,7 +165,7 @@ export const SCHEMA_SQL = `
     filename TEXT NOT NULL,
     telegram_chat_id TEXT NOT NULL,
     message_thread_id INTEGER NOT NULL,
-    trigger_type TEXT NOT NULL CHECK (trigger_type IN ('scheduled', 'manual_override', 'retry')),
+    trigger_type TEXT NOT NULL CHECK (trigger_type IN ('scheduled', 'manual_override', 'manual_resend', 'retry')),
     status TEXT NOT NULL CHECK (status IN ('delivered', 'failed')),
     telegram_message_id BIGINT,
     error_message TEXT,
@@ -174,6 +174,7 @@ export const SCHEMA_SQL = `
 
   CREATE TABLE IF NOT EXISTS gemini_api_keys (
     id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL DEFAULT 'gemini' CHECK (provider IN ('gemini', 'groq')),
     label TEXT NOT NULL DEFAULT '',
     api_key_encrypted TEXT NOT NULL,
     masked_key TEXT NOT NULL,
@@ -194,10 +195,81 @@ export const SCHEMA_SQL = `
     value TEXT NOT NULL
   );
 
+  -- Non-destructive incremental upgrades preserving all existing Neon records
+  ALTER TABLE gemini_api_keys
+    ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'gemini';
+
+  DO $$
+  DECLARE
+    con_name TEXT;
+  BEGIN
+    FOR con_name IN
+      SELECT c.conname
+      FROM pg_constraint c
+      JOIN pg_class t ON t.oid = c.conrelid
+      WHERE t.relname = 'gemini_api_keys'
+        AND c.contype = 'c'
+        AND pg_get_constraintdef(c.oid) ILIKE '%provider%'
+    LOOP
+      EXECUTE format('ALTER TABLE gemini_api_keys DROP CONSTRAINT IF EXISTS %I', con_name);
+    END LOOP;
+    ALTER TABLE gemini_api_keys
+      ADD CONSTRAINT gemini_api_keys_provider_check CHECK (provider IN ('gemini', 'groq'));
+
+    FOR con_name IN
+      SELECT c.conname
+      FROM pg_constraint c
+      JOIN pg_class t ON t.oid = c.conrelid
+      WHERE t.relname = 'lessons'
+        AND c.contype = 'c'
+        AND pg_get_constraintdef(c.oid) ILIKE '%delivery_mode%'
+        AND pg_get_constraintdef(c.oid) NOT ILIKE '%manual_resend%'
+    LOOP
+      EXECUTE format('ALTER TABLE lessons DROP CONSTRAINT IF EXISTS %I', con_name);
+    END LOOP;
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_constraint c
+      JOIN pg_class t ON t.oid = c.conrelid
+      WHERE t.relname = 'lessons'
+        AND c.contype = 'c'
+        AND pg_get_constraintdef(c.oid) ILIKE '%manual_resend%'
+    ) THEN
+      ALTER TABLE lessons
+        ADD CONSTRAINT lessons_delivery_mode_check
+        CHECK (delivery_mode IN ('scheduled', 'manual_override', 'manual_resend', 'retry'));
+    END IF;
+
+    FOR con_name IN
+      SELECT c.conname
+      FROM pg_constraint c
+      JOIN pg_class t ON t.oid = c.conrelid
+      WHERE t.relname = 'delivery_logs'
+        AND c.contype = 'c'
+        AND pg_get_constraintdef(c.oid) ILIKE '%trigger_type%'
+        AND pg_get_constraintdef(c.oid) NOT ILIKE '%manual_resend%'
+    LOOP
+      EXECUTE format('ALTER TABLE delivery_logs DROP CONSTRAINT IF EXISTS %I', con_name);
+    END LOOP;
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_constraint c
+      JOIN pg_class t ON t.oid = c.conrelid
+      WHERE t.relname = 'delivery_logs'
+        AND c.contype = 'c'
+        AND pg_get_constraintdef(c.oid) ILIKE '%manual_resend%'
+    ) THEN
+      ALTER TABLE delivery_logs
+        ADD CONSTRAINT delivery_logs_trigger_type_check
+        CHECK (trigger_type IN ('scheduled', 'manual_override', 'manual_resend', 'retry'));
+    END IF;
+  END $$;
+
   CREATE INDEX IF NOT EXISTS idx_lessons_course_day ON lessons(course_id, study_day);
   CREATE INDEX IF NOT EXISTS idx_lessons_status ON lessons(status);
   CREATE INDEX IF NOT EXISTS idx_delivery_logs_course ON delivery_logs(course_id, attempted_at DESC);
   CREATE INDEX IF NOT EXISTS idx_gemini_keys_status ON gemini_api_keys(status, cooldown_until);
+  CREATE INDEX IF NOT EXISTS idx_ai_keys_provider_status ON gemini_api_keys(provider, status, cooldown_until);
 `;
 
 export async function runMigrations(

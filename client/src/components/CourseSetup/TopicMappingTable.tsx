@@ -75,36 +75,38 @@ export function TopicMappingTable({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '0.75rem',
+          gap: '0.5rem',
           flexWrap: 'wrap',
-          marginBottom: '0.75rem',
+          marginBottom: '0.5rem',
         }}
       >
-        <h3 className="panel-title">Course Topics</h3>
+        <h3 className="panel-title">Topic Mapping</h3>
 
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
+            className="btn btn-secondary btn-xs"
             onClick={onDetectTopics}
             disabled={disabled || isDetecting}
             aria-busy={isDetecting}
+            title="Detect topics automatically from selected pages"
           >
             {isDetecting ? (
-              <Loader2 size={14} className="spin" aria-hidden="true" />
+              <Loader2 size={12} className="spin" aria-hidden="true" />
             ) : (
-              <Sparkles size={14} aria-hidden="true" />
+              <Sparkles size={12} aria-hidden="true" />
             )}
-            <span>{isDetecting ? 'Detecting...' : 'Detect Topics'}</span>
+            <span>{isDetecting ? 'Detecting...' : 'Detect'}</span>
           </button>
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
+            className="btn btn-secondary btn-xs"
             onClick={addRow}
             disabled={disabled}
+            title="Add topic mapping row"
           >
-            <Plus size={14} aria-hidden="true" />
-            <span>Add Topic</span>
+            <Plus size={12} aria-hidden="true" />
+            <span>Add</span>
           </button>
         </div>
       </div>
@@ -113,26 +115,28 @@ export function TopicMappingTable({
         <div
           role="status"
           style={{
-            padding: '1rem',
+            padding: '0.75rem',
             border: '1px dashed var(--border-strong)',
             borderRadius: 'var(--radius-md)',
             textAlign: 'center',
             color: 'var(--text-muted)',
+            fontSize: '0.8125rem',
           }}
         >
-          No topics mapped. Use <strong>Detect Topics</strong> or{' '}
-          <strong>Add Topic</strong>.
+          No topics mapped. Click <strong>Detect</strong> or <strong>Add</strong>.
         </div>
       ) : (
         <div className="table-wrap">
-          <table className="data-table data-table--wide">
+          <table className="data-table data-table--compact data-table--wide">
             <thead>
               <tr>
                 <th scope="col">Course Topic</th>
-                <th scope="col">File Slug</th>
-                <th scope="col">Telegram Topic Name</th>
-                <th scope="col">Topic ID (e.g., 5 or 6082520260/5)</th>
-                <th scope="col" style={{ width: '56px' }}>
+                <th scope="col">Slug</th>
+                <th scope="col">Telegram Topic</th>
+                <th scope="col" title="Enter thread ID (e.g., 5) or group/thread (6082520260/5)">
+                  Topic ID
+                </th>
+                <th scope="col" style={{ width: '40px' }}>
                   <span className="sr-only">Remove</span>
                 </th>
               </tr>

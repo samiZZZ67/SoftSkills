@@ -9,6 +9,7 @@ import {
 import {
   deliverLessonManually,
   deliverStudyDayNow,
+  resendDeliveredLessonManually,
 } from '../scheduler/deliveryScheduler.js';
 import { getStorage } from '../storage/cloudinaryStorage.js';
 
@@ -104,6 +105,35 @@ lessonsRouter.post('/:id/send-now', async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     res.status(400).json({ error: message });
+  }
+});
+
+lessonsRouter.post('/:id/resend', async (req, res) => {
+  try {
+    const result = await resendDeliveredLessonManually(req.params.id);
+    const lesson = await getLessonById(req.params.id);
+    const course = lesson ? await getCourseById(lesson.course_id) : null;
+    const deliveryLogs = lesson
+      ? await listDeliveryLogs(lesson.course_id, 100)
+      : [];
+
+    if (!result.ok) {
+      res.status(502).json({
+        error: result.error || 'Telegram resend failed.',
+        lesson,
+        course,
+        deliveryLogs,
+      });
+      return;
+    }
+
+    res.json({ ok: true, lesson, course, deliveryLogs });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const status = message.toLowerCase().includes('already in progress')
+      ? 409
+      : 400;
+    res.status(status).json({ error: message });
   }
 });
 

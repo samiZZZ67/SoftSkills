@@ -1,13 +1,15 @@
 import { Router } from 'express';
 import {
   classifyGeminiError,
-  validateGeminiApiKey,
+  validateAiApiKey,
+  type AiProvider,
 } from '../ai/geminiClient.js';
-import { env } from '../config/env.js';
+import { env, SUPPORTED_GROQ_MODELS } from '../config/env.js';
 import {
-  addGeminiKey,
+  addAiKey,
   decryptApiKey,
   getGeminiKeyById,
+  getSelectedGroqModel,
   hasGeminiKey,
   listGeminiKeys,
   markGeminiKeyInvalid,
@@ -15,37 +17,96 @@ import {
   markGeminiKeySuccess,
   removeGeminiKey,
   sanitizeErrorMessage,
+  setSelectedGroqModel,
+  type GeminiKeyView,
 } from '../db/geminiKeyRepo.js';
 
 export const geminiKeysRouter = Router();
 
+function summarizeProviders(keys: GeminiKeyView[], groqModel: string) {
+  const countFor = (provider: AiProvider, model: string) => {
+    const items = keys.filter((k) => k.provider === provider);
+    return {
+      model,
+      total: items.length,
+      active: items.filter((k) => k.status === 'active').length,
+      rateLimited: items.filter((k) => k.status === 'rate_limited').length,
+      invalid: items.filter((k) => k.status === 'invalid').length,
+    };
+  };
+  return {
+    gemini: countFor('gemini', env.geminiModel),
+    groq: countFor('groq', groqModel),
+  };
+}
+
+function normalizeProvider(raw: unknown): AiProvider {
+  return raw === 'groq' ? 'groq' : 'gemini';
+}
+
 geminiKeysRouter.get('/', async (_req, res, next) => {
   try {
-    const keys = await listGeminiKeys();
-    res.json({ keys, model: env.geminiModel });
+    const [keys, groqModel] = await Promise.all([
+      listGeminiKeys(),
+      getSelectedGroqModel(),
+    ]);
+    res.json({
+      keys,
+      model: env.geminiModel,
+      groqModel,
+      supportedGroqModels: SUPPORTED_GROQ_MODELS,
+      providers: summarizeProviders(keys, groqModel),
+    });
   } catch (err) {
     next(err);
   }
 });
 
+geminiKeysRouter.patch('/settings', async (req, res) => {
+  const rawModel =
+    typeof req.body?.groqModel === 'string' ? req.body.groqModel : '';
+  try {
+    const groqModel = await setSelectedGroqModel(rawModel);
+    const keys = await listGeminiKeys();
+    res.json({
+      groqModel,
+      supportedGroqModels: SUPPORTED_GROQ_MODELS,
+      providers: summarizeProviders(keys, groqModel),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ error: message });
+  }
+});
+
 geminiKeysRouter.post('/', async (req, res) => {
-  const body = (req.body || {}) as { apiKey?: unknown; label?: unknown };
+  const body = (req.body || {}) as {
+    provider?: unknown;
+    apiKey?: unknown;
+    label?: unknown;
+  };
+  const provider = normalizeProvider(body.provider);
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   const label = typeof body.label === 'string' ? body.label.trim() : '';
 
   if (!apiKey || apiKey.length < 10) {
-    res.status(400).json({ error: 'Please enter a valid Gemini API key.' });
+    res.status(400).json({
+      error: `Please enter a valid ${provider === 'groq' ? 'Groq' : 'Gemini'} API key.`,
+    });
     return;
   }
 
   if (await hasGeminiKey(apiKey)) {
-    res.status(409).json({ error: 'This Gemini API key is already saved.' });
+    res.status(409).json({
+      error: `This ${provider === 'groq' ? 'Groq' : 'Gemini'} API key is already saved.`,
+    });
     return;
   }
 
   try {
-    const validation = await validateGeminiApiKey(apiKey);
-    const created = await addGeminiKey({
+    const validation = await validateAiApiKey(provider, apiKey);
+    const created = await addAiKey({
+      provider,
       apiKey,
       label,
       status: validation.status,
@@ -74,7 +135,7 @@ geminiKeysRouter.post('/:id/test', async (req, res) => {
   let rawKey = '';
   try {
     rawKey = decryptApiKey(record.api_key_encrypted);
-    const result = await validateGeminiApiKey(rawKey);
+    const result = await validateAiApiKey(record.provider, rawKey);
     if (result.status === 'active') {
       await markGeminiKeySuccess(record.id);
     } else {

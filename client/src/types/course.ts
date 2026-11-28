@@ -17,7 +17,13 @@ export type LessonStatus =
   | 'delivered'
   | 'failed';
 
-export type DeliveryMode = 'scheduled' | 'manual_override' | 'retry';
+export type DeliveryMode =
+  | 'scheduled'
+  | 'manual_override'
+  | 'manual_resend'
+  | 'retry';
+
+export type AiProvider = 'gemini' | 'groq';
 
 export interface CourseTopic {
   id?: string;
@@ -108,8 +114,23 @@ export interface HealthStatus {
   ok: boolean;
   geminiConfigured: boolean;
   geminiModel: string;
+  groqConfigured?: boolean;
+  groqModel?: string;
   telegramConfigured: boolean;
   defaultTimezone: string;
+}
+
+export interface GroqModelOption {
+  id: string;
+  label: string;
+}
+
+export interface ProviderSummary {
+  model: string;
+  total: number;
+  active: number;
+  rateLimited: number;
+  invalid: number;
 }
 
 export interface TelegramGroupVerification {
@@ -132,6 +153,7 @@ export type GeminiKeyStatus = 'active' | 'rate_limited' | 'invalid' | 'disabled'
 
 export interface GeminiApiKeyInfo {
   id: string;
+  provider: AiProvider;
   label: string;
   masked_key: string;
   source: 'env' | 'ui';

@@ -1,4 +1,5 @@
 import type {
+  AiProvider,
   ChatMessage,
   Course,
   CourseTopic,
@@ -6,8 +7,10 @@ import type {
   DeliveryLog,
   DetectedTopic,
   GeminiApiKeyInfo,
+  GroqModelOption,
   HealthStatus,
   Lesson,
+  ProviderSummary,
   TelegramGroupVerification,
 } from '../types/course';
 
@@ -196,6 +199,9 @@ export const api = {
       total_days: number;
       daily_send_time: string;
       timezone: string;
+      next_delivery_date?: string;
+      next_delivery_time?: string;
+      next_due_day?: number | null;
       day_numbering_mode: DayNumberingMode;
       telegram_chat_id: string;
       telegram_group_name: string;
@@ -206,6 +212,26 @@ export const api = {
       `/api/courses/${encodeURIComponent(courseId)}`,
       {
         method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  overrideCourseSchedule(
+    courseId: string,
+    payload: {
+      next_delivery_date?: string;
+      next_delivery_time?: string;
+      daily_send_time?: string;
+      timezone?: string;
+      next_due_day?: number | null;
+    }
+  ): Promise<{ course: Course }> {
+    return requestJson<{ course: Course }>(
+      `/api/courses/${encodeURIComponent(courseId)}/schedule`,
+      {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       }
@@ -284,6 +310,17 @@ export const api = {
     });
   },
 
+  resendLesson(lessonId: string): Promise<{
+    ok: boolean;
+    lesson: Lesson;
+    course: Course;
+    deliveryLogs: DeliveryLog[];
+  }> {
+    return requestJson(`/api/lessons/${encodeURIComponent(lessonId)}/resend`, {
+      method: 'POST',
+    });
+  },
+
   sendDayNow(
     courseId: string,
     studyDay: number
@@ -308,31 +345,56 @@ export const api = {
     });
   },
 
-  listGeminiKeys(): Promise<{ keys: GeminiApiKeyInfo[]; model: string }> {
-    return requestJson('/api/gemini-keys');
+  listGeminiKeys(): Promise<{
+    keys: GeminiApiKeyInfo[];
+    model: string;
+    groqModel: string;
+    supportedGroqModels: GroqModelOption[];
+    providers: {
+      gemini: ProviderSummary;
+      groq: ProviderSummary;
+    };
+  }> {
+    return requestJson('/api/ai-keys');
+  },
+
+  updateAiSettings(groqModel: string): Promise<{
+    groqModel: string;
+    supportedGroqModels: GroqModelOption[];
+    providers: {
+      gemini: ProviderSummary;
+      groq: ProviderSummary;
+    };
+  }> {
+    return requestJson('/api/ai-keys/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groqModel }),
+    });
   },
 
   addGeminiKey(
     apiKey: string,
-    label?: string
+    label?: string,
+    provider: AiProvider = 'gemini'
   ): Promise<{ key: GeminiApiKeyInfo; warning: string | null }> {
-    return requestJson('/api/gemini-keys', {
+    return requestJson('/api/ai-keys', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey, label }),
+      body: JSON.stringify({ provider, apiKey, label }),
     });
   },
 
   testGeminiKey(
     id: string
   ): Promise<{ key: GeminiApiKeyInfo | null; warning: string | null }> {
-    return requestJson(`/api/gemini-keys/${encodeURIComponent(id)}/test`, {
+    return requestJson(`/api/ai-keys/${encodeURIComponent(id)}/test`, {
       method: 'POST',
     });
   },
 
   deleteGeminiKey(id: string): Promise<{ deleted: boolean }> {
-    return requestJson(`/api/gemini-keys/${encodeURIComponent(id)}`, {
+    return requestJson(`/api/ai-keys/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
   },

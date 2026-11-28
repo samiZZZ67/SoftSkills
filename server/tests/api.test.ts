@@ -301,3 +301,218 @@ test('CORS supports Vercel preview deployments, normalized entries, and safe emp
     env.nodeEnv = prevNodeEnv;
   }
 });
+
+test('Schedule date/time override, manual Day 1 advancement without gap, and manual resend preserve history & routing', async () => {
+  const mdOutline = [
+    '<!-- page 1 -->',
+    '# CSS Basics',
+    'Selectors and box model.',
+    '<!-- page 2 -->',
+    '## Flexbox',
+    'Main and cross axes.',
+  ].join('\n');
+
+  const form = new FormData();
+  form.append('name', 'Resend & Schedule Course');
+  form.append(
+    'file',
+    new Blob([mdOutline], { type: 'text/markdown' }),
+    'schedule_resend.md'
+  );
+  const upRes = await fetch(`${baseUrl}/api/courses/upload`, {
+    method: 'POST',
+    body: form,
+  });
+  assert.equal(upRes.status, 201);
+  const { course } = (await upRes.json()) as { course: { id: string } };
+
+  const patchRes = await fetch(`${baseUrl}/api/courses/${course.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Resend & Schedule Course',
+      start_page: 1,
+      end_page: 2,
+      total_days: 2,
+      daily_send_time: '14:30',
+      timezone: 'UTC',
+      next_delivery_date: '2026-12-05',
+      next_delivery_time: '14:30',
+      day_numbering_mode: 'topic',
+      telegram_chat_id: '6082520260',
+      telegram_group_name: 'CSS Group',
+      topics: [
+        {
+          course_topic_name: 'CSS',
+          topic_slug: 'css',
+          telegram_topic_name: 'CSS Thread',
+          telegram_identifier: '6082520260/9',
+        },
+      ],
+    }),
+  });
+  assert.equal(patchRes.status, 200);
+  const patched = (await patchRes.json()) as {
+    course: {
+      next_delivery_at: string | null;
+      topics: Array<{ id: string }>;
+    };
+  };
+  assert.equal(patched.course.next_delivery_at, '2026-12-05T14:30:00.000Z');
+
+  const [day1, day2] = await insertPlannedLessons(course.id, [
+    {
+      topic_id: patched.course.topics[0].id,
+      study_day: 1,
+      topic_day_number: 1,
+      filename: 'css1.md',
+      title: 'CSS Basics',
+      source_pages: [1],
+      outline_sections: ['Basics'],
+      learning_objectives: 'Basics',
+      prerequisite_summary: '',
+    },
+    {
+      topic_id: patched.course.topics[0].id,
+      study_day: 2,
+      topic_day_number: 2,
+      filename: 'css2.md',
+      title: 'Flexbox',
+      source_pages: [2],
+      outline_sections: ['Flexbox'],
+      learning_objectives: 'Flexbox',
+      prerequisite_summary: 'Basics',
+    },
+  ]);
+
+  for (const [idx, l] of [day1, day2].entries()) {
+    const stored = await storage.uploadRawBuffer({
+      content: `# Day ${idx + 1}\nLesson content ${idx + 1}.\n`,
+      folder: `lessons/${course.id}`,
+      filename: l.filename,
+    });
+    await updateLessonContentMeta(l.id, {
+      cloudinary_public_id: stored.publicId,
+      cloudinary_resource_type: 'raw',
+      cloudinary_url: stored.url,
+      has_content: true,
+      status: 'ready',
+    });
+  }
+
+  // Override schedule explicitly via /schedule endpoint
+  const ovrRes = await fetch(`${baseUrl}/api/courses/${course.id}/schedule`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      next_delivery_date: '2026-12-06',
+      next_delivery_time: '16:15',
+      daily_send_time: '16:15',
+      timezone: 'UTC',
+      next_due_day: 1,
+    }),
+  });
+  assert.equal(ovrRes.status, 200);
+  const ovrJson = (await ovrRes.json()) as {
+    course: { next_delivery_at: string; next_due_day: number };
+  };
+  assert.equal(ovrJson.course.next_delivery_at, '2026-12-06T16:15:00.000Z');
+  assert.equal(ovrJson.course.next_due_day, 1);
+
+  await updateCourseConfig(course.id, { status: 'active' });
+
+  const originalFetch = globalThis.fetch;
+  let nextMsgId = 1000;
+  let failNextTelegram = false;
+  const sentThreads: Array<{ chatId: unknown; threadId: unknown; file: string }> = [];
+
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const urlStr = typeof url === 'string' ? url : url.toString();
+    if (urlStr.startsWith('https://api.telegram.org/')) {
+      if (failNextTelegram) {
+        failNextTelegram = false;
+        return new Response(
+          JSON.stringify({ ok: false, error_code: 502, description: 'Temporary TG outage' }),
+          { status: 502, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      const tgForm = init?.body as FormData;
+      const doc = tgForm.get('document') as File;
+      sentThreads.push({
+        chatId: tgForm.get('chat_id'),
+        threadId: tgForm.get('message_thread_id'),
+        file: doc.name,
+      });
+      nextMsgId += 1;
+      return new Response(
+        JSON.stringify({ ok: true, result: { message_id: nextMsgId } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return originalFetch(url, init);
+  }) as typeof fetch;
+
+  try {
+    // 1. First-time manual send of Day 1 -> advances next_due_day to Day 2
+    const send1Res = await fetch(`${baseUrl}/api/lessons/${day1.id}/send-now`, {
+      method: 'POST',
+    });
+    assert.equal(send1Res.status, 200);
+    const send1Json = (await send1Res.json()) as {
+      course: { next_due_day: number; next_delivery_at: string };
+      lesson: { status: string; delivery_mode: string };
+      deliveryLogs: Array<{ trigger_type: string; status: string }>;
+    };
+    assert.equal(send1Json.lesson.status, 'delivered');
+    assert.equal(send1Json.lesson.delivery_mode, 'manual_override');
+    assert.equal(send1Json.course.next_due_day, 2);
+    const scheduleBeforeResend = send1Json.course.next_delivery_at;
+
+    // Repeated /send-now on already-delivered lesson stays blocked; explicit /resend succeeds
+    const dupSendNow = await fetch(`${baseUrl}/api/lessons/${day1.id}/send-now`, {
+      method: 'POST',
+    });
+    assert.equal(dupSendNow.status, 400);
+
+    // 2. Intentional manual resend of Day 1 succeeds, logs separate entry, preserves Day 2 schedule
+    const resendRes = await fetch(`${baseUrl}/api/lessons/${day1.id}/resend`, {
+      method: 'POST',
+    });
+    assert.equal(resendRes.status, 200);
+    const resendJson = (await resendRes.json()) as {
+      course: { next_due_day: number; next_delivery_at: string };
+      lesson: { status: string; delivery_mode: string };
+      deliveryLogs: Array<{ trigger_type: string; status: string }>;
+    };
+    assert.equal(resendJson.lesson.status, 'delivered');
+    assert.equal(resendJson.lesson.delivery_mode, 'manual_resend');
+    assert.equal(resendJson.course.next_due_day, 2);
+    assert.equal(resendJson.course.next_delivery_at, scheduleBeforeResend);
+    assert.equal(resendJson.deliveryLogs.length, 2);
+    assert.equal(resendJson.deliveryLogs[0].trigger_type, 'manual_resend');
+    assert.equal(resendJson.deliveryLogs[1].trigger_type, 'manual_override');
+    assert.deepEqual(sentThreads, [
+      { chatId: '-1006082520260', threadId: '9', file: 'css1.md' },
+      { chatId: '-1006082520260', threadId: '9', file: 'css1.md' },
+    ]);
+
+    // 3. Failed resend keeps previous 'delivered' state intact and logs failed manual_resend
+    failNextTelegram = true;
+    const failedResend = await fetch(`${baseUrl}/api/lessons/${day1.id}/resend`, {
+      method: 'POST',
+    });
+    assert.equal(failedResend.status, 502);
+    const failedJson = (await failedResend.json()) as {
+      lesson: { status: string };
+      deliveryLogs: Array<{ trigger_type: string; status: string }>;
+    };
+    assert.equal(failedJson.lesson.status, 'delivered');
+    assert.equal(failedJson.deliveryLogs.length, 3);
+    assert.equal(failedJson.deliveryLogs[0].trigger_type, 'manual_resend');
+    assert.equal(failedJson.deliveryLogs[0].status, 'failed');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  await fetch(`${baseUrl}/api/courses/${course.id}`, { method: 'DELETE' });
+});

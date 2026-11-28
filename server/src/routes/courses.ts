@@ -32,7 +32,9 @@ import {
 import { runSchedulerTick } from '../scheduler/deliveryScheduler.js';
 import {
   computeInitialScheduleIso,
+  getLocalDateParts,
   isValidTimeZone,
+  localDateTimeToUtcIso,
   normalizeDailySendTime,
 } from '../scheduler/scheduleMath.js';
 import { getStorage } from '../storage/cloudinaryStorage.js';
@@ -56,6 +58,74 @@ const upload = multer({
     fileSize: 80 * 1024 * 1024, // 80 MB streamed directly to disk then Cloudinary
   },
 });
+
+function parseValidYmd(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    throw new Error('Scheduled date must be in YYYY-MM-DD format.');
+  }
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const probe = new Date(Date.UTC(y, m - 1, d));
+  if (
+    probe.getUTCFullYear() !== y ||
+    probe.getUTCMonth() + 1 !== m ||
+    probe.getUTCDate() !== d
+  ) {
+    throw new Error(`Invalid calendar date: "${trimmed}".`);
+  }
+  return trimmed;
+}
+
+function resolveScheduleOverrideIso(opts: {
+  nextDeliveryDate: unknown;
+  nextDeliveryTime: unknown;
+  nextDeliveryAt: unknown;
+  dailySendTime: string;
+  timezone: string;
+  existingNextDeliveryAt: string | null;
+  timeOrZoneChanged: boolean;
+}): string | null | undefined {
+  if (
+    typeof opts.nextDeliveryDate === 'string' &&
+    opts.nextDeliveryDate.trim() !== ''
+  ) {
+    const ymd = parseValidYmd(opts.nextDeliveryDate);
+    const timeHm =
+      typeof opts.nextDeliveryTime === 'string' &&
+      opts.nextDeliveryTime.trim() !== ''
+        ? normalizeDailySendTime(opts.nextDeliveryTime)
+        : opts.dailySendTime;
+    return localDateTimeToUtcIso(ymd, timeHm, opts.timezone);
+  }
+
+  if (opts.nextDeliveryAt === null) {
+    return null;
+  }
+
+  if (
+    typeof opts.nextDeliveryAt === 'string' &&
+    opts.nextDeliveryAt.trim() !== ''
+  ) {
+    const parsedMs = Date.parse(opts.nextDeliveryAt);
+    if (!Number.isFinite(parsedMs)) {
+      throw new Error('Invalid scheduled timestamp.');
+    }
+    return new Date(parsedMs).toISOString();
+  }
+
+  if (opts.timeOrZoneChanged && opts.existingNextDeliveryAt) {
+    const existingDate = new Date(opts.existingNextDeliveryAt);
+    if (Number.isFinite(existingDate.getTime())) {
+      const ymd = getLocalDateParts(existingDate, opts.timezone).ymd;
+      return localDateTimeToUtcIso(ymd, opts.dailySendTime, opts.timezone);
+    }
+  }
+
+  return undefined;
+}
 
 export const coursesRouter = Router();
 
@@ -318,6 +388,33 @@ coursesRouter.patch('/:id', async (req, res) => {
       }
     }
 
+    const timeOrZoneChanged =
+      dailySendTime !== course.daily_send_time || timezone !== course.timezone;
+    const resolvedNextDeliveryAt = resolveScheduleOverrideIso({
+      nextDeliveryDate: body.next_delivery_date,
+      nextDeliveryTime: body.next_delivery_time,
+      nextDeliveryAt: body.next_delivery_at,
+      dailySendTime,
+      timezone,
+      existingNextDeliveryAt: course.next_delivery_at,
+      timeOrZoneChanged,
+    });
+
+    let resolvedNextDueDay = course.next_due_day;
+    if (body.next_due_day !== undefined && body.next_due_day !== null) {
+      const requestedDay = Number(body.next_due_day);
+      if (
+        !Number.isInteger(requestedDay) ||
+        requestedDay < 1 ||
+        requestedDay > totalDays
+      ) {
+        throw new Error(
+          `Next due day must be an integer between 1 and ${totalDays}.`
+        );
+      }
+      resolvedNextDueDay = requestedDay;
+    }
+
     const updated = await updateCourseConfig(course.id, {
       name:
         typeof body.name === 'string' && body.name.trim()
@@ -341,6 +438,12 @@ coursesRouter.patch('/:id', async (req, res) => {
         ? null
         : course.extracted_md_resource_type,
       extracted_md_url: rangeChanged ? null : course.extracted_md_url,
+      next_due_day: planInputsChanged ? null : resolvedNextDueDay,
+      next_delivery_at: planInputsChanged
+        ? null
+        : resolvedNextDeliveryAt !== undefined
+          ? resolvedNextDeliveryAt
+          : course.next_delivery_at,
       status:
         planInputsChanged && course.status === 'ready'
           ? 'draft'
@@ -352,6 +455,84 @@ coursesRouter.patch('/:id', async (req, res) => {
     }
 
     res.json({ course: (await getCourseById(course.id)) || updated });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ error: message });
+  }
+});
+
+coursesRouter.post('/:id/schedule', async (req, res) => {
+  const course = await getCourseById(req.params.id);
+  if (!course) {
+    res.status(404).json({ error: 'Course not found.' });
+    return;
+  }
+
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const dailySendTime =
+      typeof body.daily_send_time === 'string' && body.daily_send_time.trim()
+        ? normalizeDailySendTime(body.daily_send_time)
+        : course.daily_send_time;
+    const timezone =
+      typeof body.timezone === 'string' && body.timezone.trim()
+        ? body.timezone.trim()
+        : course.timezone;
+    if (!isValidTimeZone(timezone)) {
+      throw new Error(`Invalid timezone: "${timezone}".`);
+    }
+
+    const nextDeliveryAt = resolveScheduleOverrideIso({
+      nextDeliveryDate: body.next_delivery_date,
+      nextDeliveryTime: body.next_delivery_time,
+      nextDeliveryAt: body.next_delivery_at,
+      dailySendTime,
+      timezone,
+      existingNextDeliveryAt: course.next_delivery_at,
+      timeOrZoneChanged:
+        dailySendTime !== course.daily_send_time || timezone !== course.timezone,
+    });
+
+    let nextDueDay = course.next_due_day;
+    if (body.next_due_day !== undefined && body.next_due_day !== null) {
+      const parsedDay = Number(body.next_due_day);
+      if (
+        !Number.isInteger(parsedDay) ||
+        parsedDay < 1 ||
+        parsedDay > course.total_days
+      ) {
+        throw new Error(
+          `Next due day must be an integer between 1 and ${course.total_days}.`
+        );
+      }
+      const existingLessons = await listLessonsByCourse(course.id);
+      if (existingLessons.length > 0) {
+        const hasPendingForDay = existingLessons.some(
+          (l) => l.study_day === parsedDay && l.status !== 'delivered'
+        );
+        if (!hasPendingForDay) {
+          throw new Error(
+            `Day ${parsedDay} has no pending undelivered lessons.`
+          );
+        }
+      }
+      nextDueDay = parsedDay;
+    } else if (nextDueDay === null) {
+      nextDueDay = await findNextPendingStudyDay(course.id);
+    }
+
+    const updated = await updateCourseConfig(course.id, {
+      daily_send_time: dailySendTime,
+      timezone,
+      next_due_day: nextDueDay,
+      next_delivery_at:
+        nextDeliveryAt !== undefined
+          ? nextDeliveryAt
+          : course.next_delivery_at,
+      last_error: null,
+    });
+
+    res.json({ course: updated });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     res.status(400).json({ error: message });
@@ -436,11 +617,17 @@ coursesRouter.post('/:id/start', async (req, res) => {
       return;
     }
 
-    const nextDeliveryAt = computeInitialScheduleIso(
-      course.daily_send_time,
-      course.timezone,
-      sendFirstDayImmediately
-    );
+    const hasFutureExplicitSchedule =
+      !sendFirstDayImmediately &&
+      Boolean(course.next_delivery_at) &&
+      Date.parse(course.next_delivery_at!) > Date.now() + 5000;
+    const nextDeliveryAt = hasFutureExplicitSchedule
+      ? course.next_delivery_at!
+      : computeInitialScheduleIso(
+          course.daily_send_time,
+          course.timezone,
+          sendFirstDayImmediately
+        );
     const active = await updateCourseConfig(course.id, {
       status: 'active',
       next_due_day: nextDue,
@@ -467,6 +654,7 @@ coursesRouter.post('/:id/start', async (req, res) => {
   void generateAndStartCourse(course.id, {
     startCourseAfterGeneration: true,
     sendFirstDayImmediately,
+    regenerateAll: Boolean(body.regenerateAll),
   })
     .then(() => {
       if (sendFirstDayImmediately) {

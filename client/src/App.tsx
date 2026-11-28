@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   FileUp,
@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { api } from './api/client';
 import { AiChatWidget } from './components/AiChatWidget/AiChatWidget';
 import { CourseSetup } from './components/CourseSetup/CourseSetup';
 import { CourseSidebar } from './components/CourseSidebar/CourseSidebar';
@@ -18,13 +19,14 @@ import { LessonWorkspace } from './components/LessonWorkspace/LessonWorkspace';
 import { ScheduleBanner } from './components/ScheduleBanner/ScheduleBanner';
 import { TopBar } from './components/TopBar/TopBar';
 import { useCourseWorkspace } from './hooks/useCourseWorkspace';
-import type { Lesson } from './types/course';
+import type { HealthStatus, Lesson } from './types/course';
 
 type WorkspaceTab = 'setup' | 'lessons' | 'history';
 const TAB_ORDER: WorkspaceTab[] = ['setup', 'lessons', 'history'];
 
 export function App() {
   const ws = useCourseWorkspace();
+  const [health, setHealth] = useState<HealthStatus | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('setup');
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [isKeysOpen, setIsKeysOpen] = useState(false);
@@ -34,6 +36,17 @@ export function App() {
     lessons: null,
     history: null,
   });
+
+  const refreshHealth = useCallback(() => {
+    void api
+      .getHealth()
+      .then((res) => setHealth(res))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshHealth();
+  }, [refreshHealth]);
 
   function activateTab(tab: WorkspaceTab, moveFocus: boolean = false) {
     setActiveTab(tab);
@@ -67,7 +80,7 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <TopBar onOpenKeysModal={() => setIsKeysOpen(true)} />
+      <TopBar health={health} onOpenKeysModal={() => setIsKeysOpen(true)} />
 
       <div className="workspace-layout">
         <CourseSidebar
@@ -140,6 +153,12 @@ export function App() {
                 onPause={ws.pauseCourse}
                 onResume={ws.resumeCourse}
                 onSendDueDayNow={ws.sendDueDayNow}
+                onOverrideSchedule={ws.overrideCourseSchedule}
+                onCountdownDue={() => {
+                  if (ws.selectedCourse) {
+                    void ws.refreshCourseDetail(ws.selectedCourse.id).catch(() => {});
+                  }
+                }}
                 onDeleteCourse={ws.deleteSelectedCourse}
               />
 
@@ -213,11 +232,13 @@ export function App() {
                 <div role="tabpanel" id="panel-lessons" aria-labelledby="tab-lessons">
                   <LessonWorkspace
                     lessons={ws.lessons}
+                    deliveryLogs={ws.deliveryLogs}
                     busyLesson={ws.busyLesson}
                     isCourseGenerating={ws.selectedCourse.status === 'generating'}
                     onPreview={setPreviewLesson}
                     onRegenerate={ws.regenerateLesson}
                     onSendNow={ws.sendLessonNow}
+                    onResend={ws.resendLesson}
                   />
                 </div>
               )}
@@ -245,6 +266,7 @@ export function App() {
       <GeminiKeysModal
         isOpen={isKeysOpen}
         onClose={() => setIsKeysOpen(false)}
+        onKeysChanged={refreshHealth}
       />
 
       <LessonPreviewModal

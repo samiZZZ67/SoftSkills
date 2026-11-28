@@ -7,6 +7,7 @@ import {
 } from '../db/courseRepo.js';
 import {
   claimLessonForDelivery,
+  claimLessonForResend,
   findNextPendingStudyDay,
   getLessonById,
   listLessonsByCourse,
@@ -14,6 +15,7 @@ import {
   markLessonDelivered,
   markLessonFailed,
   recordDeliveryLog,
+  restoreLessonDeliveredState,
   type DeliveryMode,
   type LessonView,
 } from '../db/lessonRepo.js';
@@ -46,12 +48,21 @@ export interface SchedulerTickSummary {
 async function deliverSingleLesson(
   course: CourseWithTopics,
   lesson: LessonView,
-  triggerType: DeliveryMode
+  triggerType: DeliveryMode,
+  allowResend: boolean = false
 ): Promise<{ ok: boolean; error?: string }> {
-  const claimed = await claimLessonForDelivery(lesson.id);
+  const claimed = allowResend
+    ? await claimLessonForResend(lesson.id)
+    : await claimLessonForDelivery(lesson.id);
   if (!claimed) {
     const fresh = await getLessonById(lesson.id);
-    if (fresh?.status === 'delivered') {
+    if (fresh?.status === 'sending') {
+      return {
+        ok: false,
+        error: `Lesson "${lesson.filename}" delivery is already in progress.`,
+      };
+    }
+    if (!allowResend && fresh?.status === 'delivered') {
       return { ok: false, error: 'Lesson has already been delivered.' };
     }
     return {
@@ -68,10 +79,14 @@ async function deliverSingleLesson(
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    await markLessonFailed(lesson.id, {
-      error_message: msg,
-      next_retry_at: null,
-    });
+    if (allowResend) {
+      await restoreLessonDeliveredState(lesson.id, `Resend failed: ${msg}`);
+    } else {
+      await markLessonFailed(lesson.id, {
+        error_message: msg,
+        next_retry_at: null,
+      });
+    }
     await recordDeliveryLog({
       course_id: course.id,
       lesson_id: lesson.id,
@@ -126,17 +141,22 @@ async function deliverSingleLesson(
   } catch (err) {
     const isTgErr = err instanceof TelegramDeliveryError;
     const message = err instanceof Error ? err.message : String(err);
-    const retryAfter = isTgErr ? err.retryAfterSeconds : null;
-    const retryable = isTgErr ? err.retryable : true;
-    const nextRetryAt =
-      retryable && lesson.retry_count + 1 < MAX_RETRIES
-        ? computeRetryAtIso(lesson.retry_count, retryAfter)
-        : null;
 
-    await markLessonFailed(lesson.id, {
-      error_message: message,
-      next_retry_at: nextRetryAt,
-    });
+    if (allowResend) {
+      await restoreLessonDeliveredState(lesson.id, `Resend failed: ${message}`);
+    } else {
+      const retryAfter = isTgErr ? err.retryAfterSeconds : null;
+      const retryable = isTgErr ? err.retryable : true;
+      const nextRetryAt =
+        retryable && lesson.retry_count + 1 < MAX_RETRIES
+          ? computeRetryAtIso(lesson.retry_count, retryAfter)
+          : null;
+
+      await markLessonFailed(lesson.id, {
+        error_message: message,
+        next_retry_at: nextRetryAt,
+      });
+    }
 
     await recordDeliveryLog({
       course_id: course.id,
@@ -178,7 +198,12 @@ async function advanceCourseScheduleIfDayComplete(
     return;
   }
 
-  if (course.next_due_day === null || sentStudyDay >= course.next_due_day) {
+  const shouldAdvanceSchedule =
+    course.next_due_day === null ||
+    sentStudyDay >= course.next_due_day ||
+    nextDueDay > course.next_due_day;
+
+  if (shouldAdvanceSchedule) {
     const nextDeliveryAt = computeNextDaySlotIso(
       course.daily_send_time,
       course.timezone,
@@ -250,8 +275,11 @@ export async function deliverLessonManually(
   if (!lesson) {
     throw new Error('Lesson not found.');
   }
+  if (lesson.status === 'sending') {
+    throw new Error('Lesson delivery is already in progress.');
+  }
   if (lesson.status === 'delivered') {
-    throw new Error('Duplicate delivery blocked: this lesson was already delivered.');
+    throw new Error('Lesson was already delivered. Use Resend to deliver it again.');
   }
   if (!lesson.has_content || !lesson.cloudinary_public_id) {
     throw new Error('Lesson content has not been generated yet.');
@@ -264,7 +292,7 @@ export async function deliverLessonManually(
 
   const triggerType: DeliveryMode =
     lesson.status === 'failed' ? 'retry' : 'manual_override';
-  const result = await deliverSingleLesson(course, lesson, triggerType);
+  const result = await deliverSingleLesson(course, lesson, triggerType, false);
 
   if (result.ok) {
     const freshCourse = await getCourseById(course.id);
@@ -278,6 +306,35 @@ export async function deliverLessonManually(
   }
 
   return result;
+}
+
+/**
+ * Intentionally resends an already-delivered lesson to its mapped Telegram forum topic,
+ * recording a separate `manual_resend` entry in delivery_logs without disturbing future pending days.
+ */
+export async function resendDeliveredLessonManually(
+  lessonId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const lesson = await getLessonById(lessonId);
+  if (!lesson) {
+    throw new Error('Lesson not found.');
+  }
+  if (lesson.status === 'sending') {
+    throw new Error('Lesson delivery is already in progress.');
+  }
+  if (lesson.status !== 'delivered') {
+    throw new Error('Only a previously delivered lesson can be resent.');
+  }
+  if (!lesson.has_content || !lesson.cloudinary_public_id) {
+    throw new Error('Lesson content has not been generated yet.');
+  }
+
+  const course = await getCourseById(lesson.course_id);
+  if (!course) {
+    throw new Error('Course not found.');
+  }
+
+  return deliverSingleLesson(course, lesson, 'manual_resend', true);
 }
 
 export async function runSchedulerTick(): Promise<SchedulerTickSummary> {

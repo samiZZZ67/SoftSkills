@@ -2,13 +2,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { env } from '../config/env.js';
+import { env, SUPPORTED_GROQ_MODELS } from '../config/env.js';
 import { getDb, type DbExecutor } from './connection.js';
 
+export type AiProvider = 'gemini' | 'groq';
 export type GeminiKeyStatus = 'active' | 'rate_limited' | 'invalid' | 'disabled';
 
 export interface GeminiKeyRecord {
   id: string;
+  provider: AiProvider;
   label: string;
   api_key_encrypted: string;
   masked_key: string;
@@ -26,6 +28,7 @@ export interface GeminiKeyRecord {
 
 export interface GeminiKeyView {
   id: string;
+  provider: AiProvider;
   label: string;
   masked_key: string;
   source: 'env' | 'ui';
@@ -121,7 +124,9 @@ export function sanitizeErrorMessage(message: string, rawKey?: string): string {
   }
   cleaned = cleaned
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
-    .replace(/AQ\.[0-9A-Za-z._-]{20,}/g, '[REDACTED_KEY]');
+    .replace(/AQ\.[0-9A-Za-z._-]{20,}/g, '[REDACTED_KEY]')
+    .replace(/gsk_[0-9A-Za-z_-]{16,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+[0-9A-Za-z._-]{16,}/gi, 'Bearer [REDACTED_KEY]');
 
   const jsonStart = cleaned.indexOf('{');
   if (jsonStart !== -1) {
@@ -149,8 +154,11 @@ function toIso(val: unknown): string | null {
 }
 
 function hydrateKey(row: Record<string, unknown>): GeminiKeyRecord {
+  const providerRaw = String(row.provider || 'gemini').toLowerCase();
+  const provider: AiProvider = providerRaw === 'groq' ? 'groq' : 'gemini';
   return {
     id: String(row.id),
+    provider,
     label: String(row.label || ''),
     api_key_encrypted: String(row.api_key_encrypted),
     masked_key: String(row.masked_key),
@@ -170,6 +178,7 @@ function hydrateKey(row: Record<string, unknown>): GeminiKeyRecord {
 function toView(row: GeminiKeyRecord): GeminiKeyView {
   return {
     id: row.id,
+    provider: row.provider,
     label: row.label,
     masked_key: row.masked_key,
     source: row.source,
@@ -183,14 +192,18 @@ function toView(row: GeminiKeyRecord): GeminiKeyView {
   };
 }
 
-export async function syncEnvKeysOnce(
-  envKeys: string[] = env.geminiApiKeys,
+export async function syncProviderEnvKeysOnce(
+  provider: AiProvider,
+  envKeys: string[],
   db: DbExecutor = getDb()
 ): Promise<void> {
   if (envKeys.length === 0) return;
 
+  const metaKey =
+    provider === 'groq' ? 'seeded_env_groq_key_fps' : 'seeded_env_key_fps';
   const metaRes = await db.query<{ value: string }>(
-    `SELECT value FROM app_meta WHERE key = 'seeded_env_key_fps'`
+    `SELECT value FROM app_meta WHERE key = $1`,
+    [metaKey]
   );
 
   let seededFps = new Set<string>();
@@ -218,17 +231,24 @@ export async function syncEnvKeysOnce(
       [fp]
     );
     if (existingRes.rows.length === 0) {
+      const defaultLabel =
+        provider === 'groq'
+          ? envKeys.length === 1
+            ? 'Groq Environment Key (.env)'
+            : `Groq Env Key ${idx + 1}`
+          : envKeys.length === 1
+            ? 'Environment Key (.env)'
+            : `Environment Key ${idx + 1}`;
       await db.query(
         `INSERT INTO gemini_api_keys (
-          id, label, api_key_encrypted, masked_key, key_fingerprint,
+          id, provider, label, api_key_encrypted, masked_key, key_fingerprint,
           source, status, created_at, updated_at
-        ) VALUES ($1, $2, $3, $4, $5, 'env', 'active', $6, $7)
+        ) VALUES ($1, $2, $3, $4, $5, $6, 'env', 'active', $7, $8)
         ON CONFLICT (key_fingerprint) DO NOTHING`,
         [
           crypto.randomUUID(),
-          envKeys.length === 1
-            ? 'Environment Key (.env)'
-            : `Environment Key ${idx + 1}`,
+          provider,
+          defaultLabel,
           encryptApiKey(trimmed),
           maskApiKey(trimmed),
           fp,
@@ -243,21 +263,43 @@ export async function syncEnvKeysOnce(
 
   if (changed) {
     await db.query(
-      `INSERT INTO app_meta (key, value) VALUES ('seeded_env_key_fps', $1)
+      `INSERT INTO app_meta (key, value) VALUES ($1, $2)
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-      [JSON.stringify(Array.from(seededFps))]
+      [metaKey, JSON.stringify(Array.from(seededFps))]
     );
   }
+}
+
+export async function syncEnvKeysOnce(
+  envKeys: string[] = env.geminiApiKeys,
+  db: DbExecutor = getDb()
+): Promise<void> {
+  await syncProviderEnvKeysOnce('gemini', envKeys, db);
+  if (envKeys === env.geminiApiKeys) {
+    await syncProviderEnvKeysOnce('groq', env.groqApiKeys, db);
+  }
+}
+
+export async function listAiKeys(
+  provider?: AiProvider,
+  db: DbExecutor = getDb()
+): Promise<GeminiKeyView[]> {
+  await syncEnvKeysOnce(env.geminiApiKeys, db);
+  const res = provider
+    ? await db.query<Record<string, unknown>>(
+        'SELECT * FROM gemini_api_keys WHERE provider = $1 ORDER BY created_at ASC',
+        [provider]
+      )
+    : await db.query<Record<string, unknown>>(
+        'SELECT * FROM gemini_api_keys ORDER BY created_at ASC'
+      );
+  return res.rows.map((r) => toView(hydrateKey(r)));
 }
 
 export async function listGeminiKeys(
   db: DbExecutor = getDb()
 ): Promise<GeminiKeyView[]> {
-  await syncEnvKeysOnce(env.geminiApiKeys, db);
-  const res = await db.query<Record<string, unknown>>(
-    'SELECT * FROM gemini_api_keys ORDER BY created_at ASC'
-  );
-  return res.rows.map((r) => toView(hydrateKey(r)));
+  return listAiKeys(undefined, db);
 }
 
 export async function getGeminiKeyById(
@@ -283,8 +325,9 @@ export async function hasGeminiKey(
   return res.rows.length > 0;
 }
 
-export async function addGeminiKey(
+export async function addAiKey(
   input: {
+    provider?: AiProvider;
     apiKey: string;
     label?: string;
     status?: GeminiKeyStatus;
@@ -293,31 +336,40 @@ export async function addGeminiKey(
   },
   db: DbExecutor = getDb()
 ): Promise<GeminiKeyView> {
+  const provider: AiProvider = input.provider === 'groq' ? 'groq' : 'gemini';
   const rawKey = input.apiKey.trim();
   if (rawKey.length < 10) {
-    throw new Error('Gemini API key appears too short.');
+    throw new Error(
+      `${provider === 'groq' ? 'Groq' : 'Gemini'} API key appears too short.`
+    );
   }
 
   const fp = fingerprintApiKey(rawKey);
   if (await hasGeminiKey(rawKey, db)) {
-    throw new Error('This Gemini API key is already saved.');
+    throw new Error(
+      `This ${provider === 'groq' ? 'Groq' : 'Gemini'} API key is already saved.`
+    );
   }
 
   const now = new Date().toISOString();
   const id = crypto.randomUUID();
   const countRes = await db.query<{ cnt: string }>(
-    'SELECT COUNT(*) AS cnt FROM gemini_api_keys'
+    'SELECT COUNT(*) AS cnt FROM gemini_api_keys WHERE provider = $1',
+    [provider]
   );
   const count = Number(countRes.rows[0]?.cnt || 0);
-  const label = (input.label || '').trim() || `Gemini Key ${count + 1}`;
+  const label =
+    (input.label || '').trim() ||
+    `${provider === 'groq' ? 'Groq' : 'Gemini'} Key ${count + 1}`;
 
   await db.query(
     `INSERT INTO gemini_api_keys (
-      id, label, api_key_encrypted, masked_key, key_fingerprint,
+      id, provider, label, api_key_encrypted, masked_key, key_fingerprint,
       source, status, cooldown_until, last_error, created_at, updated_at
-    ) VALUES ($1, $2, $3, $4, $5, 'ui', $6, $7, $8, $9, $10)`,
+    ) VALUES ($1, $2, $3, $4, $5, $6, 'ui', $7, $8, $9, $10, $11)`,
     [
       id,
+      provider,
       label,
       encryptApiKey(rawKey),
       maskApiKey(rawKey),
@@ -333,6 +385,20 @@ export async function addGeminiKey(
   return toView((await getGeminiKeyById(id, db))!);
 }
 
+export async function addGeminiKey(
+  input: {
+    provider?: AiProvider;
+    apiKey: string;
+    label?: string;
+    status?: GeminiKeyStatus;
+    cooldown_until?: string | null;
+    last_error?: string | null;
+  },
+  db: DbExecutor = getDb()
+): Promise<GeminiKeyView> {
+  return addAiKey(input, db);
+}
+
 export async function removeGeminiKey(
   id: string,
   db: DbExecutor = getDb()
@@ -343,12 +409,14 @@ export async function removeGeminiKey(
 
 export interface CandidateGeminiKey {
   id: string;
+  provider: AiProvider;
   label: string;
   apiKey: string;
   status: GeminiKeyStatus;
 }
 
-export async function selectCandidateGeminiKeys(
+export async function selectCandidateKeysByProvider(
+  provider: AiProvider,
   excludeIds: Set<string> = new Set(),
   db: DbExecutor = getDb()
 ): Promise<{ candidates: CandidateGeminiKey[]; earliestCooldownIso: string | null }> {
@@ -358,18 +426,21 @@ export async function selectCandidateGeminiKeys(
   await db.query(
     `UPDATE gemini_api_keys
      SET status = 'active', cooldown_until = NULL, updated_at = $1
-     WHERE status = 'rate_limited'
+     WHERE provider = $2
+       AND status = 'rate_limited'
        AND cooldown_until IS NOT NULL
-       AND cooldown_until <= $2`,
-    [nowIso, nowIso]
+       AND cooldown_until <= $3`,
+    [nowIso, provider, nowIso]
   );
 
   const activeRes = await db.query<Record<string, unknown>>(
     `SELECT * FROM gemini_api_keys
-     WHERE status = 'active'
+     WHERE provider = $1
+       AND status = 'active'
      ORDER BY COALESCE(last_used_at, TIMESTAMPTZ '1970-01-01T00:00:00Z') ASC,
               consecutive_failures ASC,
-              created_at ASC`
+              created_at ASC`,
+    [provider]
   );
 
   const candidates: CandidateGeminiKey[] = [];
@@ -379,6 +450,7 @@ export async function selectCandidateGeminiKeys(
     try {
       candidates.push({
         id: row.id,
+        provider: row.provider,
         label: row.label,
         apiKey: decryptApiKey(row.api_key_encrypted),
         status: row.status,
@@ -391,13 +463,21 @@ export async function selectCandidateGeminiKeys(
   const cdRes = await db.query<{ next_cd: unknown }>(
     `SELECT MIN(cooldown_until) AS next_cd
      FROM gemini_api_keys
-     WHERE status = 'rate_limited' AND cooldown_until IS NOT NULL`
+     WHERE provider = $1 AND status = 'rate_limited' AND cooldown_until IS NOT NULL`,
+    [provider]
   );
 
   return {
     candidates,
     earliestCooldownIso: toIso(cdRes.rows[0]?.next_cd),
   };
+}
+
+export async function selectCandidateGeminiKeys(
+  excludeIds: Set<string> = new Set(),
+  db: DbExecutor = getDb()
+): Promise<{ candidates: CandidateGeminiKey[]; earliestCooldownIso: string | null }> {
+  return selectCandidateKeysByProvider('gemini', excludeIds, db);
 }
 
 export async function markGeminiKeySuccess(
@@ -462,6 +542,41 @@ export async function markGeminiKeyInvalid(
   );
 }
 
+export async function getSelectedGroqModel(
+  db: DbExecutor = getDb()
+): Promise<string> {
+  try {
+    const res = await db.query<{ value: string }>(
+      `SELECT value FROM app_meta WHERE key = 'groq_model'`
+    );
+    const saved = res.rows[0]?.value?.trim();
+    if (saved) return saved;
+  } catch {
+    // Fallback to configured environment default
+  }
+  return env.groqModel;
+}
+
+export async function setSelectedGroqModel(
+  modelId: string,
+  db: DbExecutor = getDb()
+): Promise<string> {
+  const cleaned = modelId.trim();
+  const allowed = new Set<string>([
+    ...SUPPORTED_GROQ_MODELS.map((m) => m.id),
+    env.groqModel,
+  ]);
+  if (!cleaned || !allowed.has(cleaned)) {
+    throw new Error(`Unsupported Groq model: "${modelId}".`);
+  }
+  await db.query(
+    `INSERT INTO app_meta (key, value) VALUES ('groq_model', $1)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+    [cleaned]
+  );
+  return cleaned;
+}
+
 export async function hasAnyConfiguredKey(
   db: DbExecutor = getDb()
 ): Promise<boolean> {
@@ -472,6 +587,6 @@ export async function hasAnyConfiguredKey(
     );
     return Number(res.rows[0]?.cnt || 0) > 0;
   } catch {
-    return env.geminiApiKeys.length > 0;
+    return env.geminiApiKeys.length > 0 || env.groqApiKeys.length > 0;
   }
 }

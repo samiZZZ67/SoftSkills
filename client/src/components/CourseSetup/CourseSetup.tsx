@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import type { Course, CourseTopic, DayNumberingMode } from '../../types/course';
+import { extractLocalDateInput } from '../../utils/schedule';
 import { parseTopicFieldInput } from '../../utils/telegramIdentifier';
 import { CourseScheduleCard } from './CourseScheduleCard';
 import { TelegramGroupCard } from './TelegramGroupCard';
@@ -33,6 +34,11 @@ export function CourseSetup({
   const [startPage, setStartPage] = useState(course.start_page);
   const [endPage, setEndPage] = useState(course.end_page);
   const [totalDays, setTotalDays] = useState(course.total_days);
+  const [nextDeliveryDate, setNextDeliveryDate] = useState(() =>
+    course.next_delivery_at
+      ? extractLocalDateInput(course.next_delivery_at, course.timezone)
+      : ''
+  );
   const [dailySendTime, setDailySendTime] = useState(course.daily_send_time);
   const [timezone, setTimezone] = useState(course.timezone);
   const [dayNumberingMode, setDayNumberingMode] = useState<DayNumberingMode>(
@@ -58,6 +64,11 @@ export function CourseSetup({
     setStartPage(course.start_page);
     setEndPage(course.end_page);
     setTotalDays(course.total_days);
+    setNextDeliveryDate(
+      course.next_delivery_at
+        ? extractLocalDateInput(course.next_delivery_at, course.timezone)
+        : ''
+    );
     setDailySendTime(course.daily_send_time);
     setTimezone(course.timezone);
     setDayNumberingMode(course.day_numbering_mode);
@@ -88,6 +99,12 @@ export function CourseSetup({
     total_days: Number(totalDays),
     daily_send_time: dailySendTime,
     timezone,
+    ...(nextDeliveryDate
+      ? {
+          next_delivery_date: nextDeliveryDate,
+          next_delivery_time: dailySendTime,
+        }
+      : {}),
     day_numbering_mode: dayNumberingMode,
     telegram_chat_id: telegramChatId,
     telegram_group_name: telegramGroupName,
@@ -209,6 +226,7 @@ export function CourseSetup({
         startPage={startPage}
         endPage={endPage}
         totalDays={totalDays}
+        nextDeliveryDate={nextDeliveryDate}
         dailySendTime={dailySendTime}
         timezone={timezone}
         dayNumberingMode={dayNumberingMode}
@@ -218,6 +236,7 @@ export function CourseSetup({
         onChangeStartPage={setStartPage}
         onChangeEndPage={setEndPage}
         onChangeTotalDays={setTotalDays}
+        onChangeNextDeliveryDate={setNextDeliveryDate}
         onChangeDailySendTime={setDailySendTime}
         onChangeTimezone={setTimezone}
         onChangeDayNumberingMode={setDayNumberingMode}

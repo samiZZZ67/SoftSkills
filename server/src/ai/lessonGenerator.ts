@@ -535,6 +535,7 @@ export async function generateAndStartCourse(
   options: {
     startCourseAfterGeneration: boolean;
     sendFirstDayImmediately: boolean;
+    regenerateAll?: boolean;
   }
 ): Promise<void> {
   if (activeCourseGenerations.has(courseId)) {
@@ -566,10 +567,19 @@ export async function generateAndStartCourse(
     });
 
     const existingLessons = await listLessonsByCourse(courseId);
-    const hasDelivered = existingLessons.some((l) => l.status === 'delivered');
+    const hasPreservableProgress = existingLessons.some(
+      (l) => l.status === 'delivered' || (l.status === 'ready' && l.has_content)
+    );
 
     let lessonsToGenerate: LessonView[];
-    if (!hasDelivered || existingLessons.length === 0) {
+    if (
+      existingLessons.length === 0 ||
+      (options.regenerateAll && !existingLessons.some((l) => l.status === 'delivered')) ||
+      !hasPreservableProgress
+    ) {
+      const plan = await buildCourseLessonPlan(course, material);
+      lessonsToGenerate = await insertPlannedLessons(courseId, plan, true);
+    } else if (options.regenerateAll) {
       const plan = await buildCourseLessonPlan(course, material);
       lessonsToGenerate = await insertPlannedLessons(courseId, plan, true);
     } else {
@@ -643,11 +653,17 @@ export async function generateAndStartCourse(
       allReadyLessons.find((l) => l.status !== 'delivered')?.study_day ?? null;
 
     if (options.startCourseAfterGeneration && nextDue !== null) {
-      const nextDeliveryAt = computeInitialScheduleIso(
-        course.daily_send_time,
-        course.timezone,
-        options.sendFirstDayImmediately
-      );
+      const hasFutureExplicitSchedule =
+        !options.sendFirstDayImmediately &&
+        Boolean(course.next_delivery_at) &&
+        Date.parse(course.next_delivery_at!) > Date.now() + 5000;
+      const nextDeliveryAt = hasFutureExplicitSchedule
+        ? course.next_delivery_at!
+        : computeInitialScheduleIso(
+            course.daily_send_time,
+            course.timezone,
+            options.sendFirstDayImmediately
+          );
       await updateCourseConfig(courseId, {
         status: 'active',
         generation_progress: null,

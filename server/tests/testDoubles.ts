@@ -139,7 +139,14 @@ export class InMemoryPgExecutor implements DbExecutor {
   ): Promise<QueryResult<T>> {
     const sql = text.replace(/\s+/g, ' ').trim();
 
-    if (sql === 'SELECT 1' || sql.startsWith('CREATE TABLE') || sql.startsWith('CREATE INDEX')) {
+    if (
+      sql === 'SELECT 1' ||
+      sql.startsWith('CREATE TABLE') ||
+      sql.startsWith('CREATE INDEX') ||
+      sql.startsWith('ALTER TABLE') ||
+      sql.startsWith('--') ||
+      sql.startsWith('DO $$')
+    ) {
       return qr([] as T[], 0);
     }
 
@@ -396,16 +403,26 @@ export class InMemoryPgExecutor implements DbExecutor {
 
     if (sql.startsWith("UPDATE lessons SET status = 'sending'")) {
       const l = this.lessons.get(String(params[1]));
-      if (
-        !l ||
-        (l.status !== 'ready' && l.status !== 'failed') ||
-        !l.has_content
-      ) {
+      const allowedStatus = sql.includes("status = 'delivered'")
+        ? l?.status === 'delivered'
+        : l?.status === 'ready' || l?.status === 'failed';
+      if (!l || !allowedStatus || !l.has_content) {
         return qr([] as T[], 0);
       }
       l.status = 'sending';
       l.updated_at = params[0];
       return qr([{ id: l.id }] as unknown as T[], 1);
+    }
+
+    if (sql.startsWith("UPDATE lessons SET status = 'delivered', last_error = $1")) {
+      const l = this.lessons.get(String(params[2]));
+      if (!l) return qr([] as T[], 0);
+      Object.assign(l, {
+        status: 'delivered',
+        last_error: params[0],
+        updated_at: params[1],
+      });
+      return qr([] as T[], 1);
     }
 
     if (sql.startsWith("UPDATE lessons SET status = 'delivered'")) {
@@ -490,15 +507,25 @@ export class InMemoryPgExecutor implements DbExecutor {
       return qr(rows as T[]);
     }
 
-    // App Meta & Gemini Keys
+    // App Meta & AI Keys
     if (sql.startsWith('SELECT value FROM app_meta WHERE key =')) {
-      const key = sql.includes('seeded_env_key_fps') ? 'seeded_env_key_fps' : String(params[0]);
+      const key = sql.includes('seeded_env_key_fps')
+        ? 'seeded_env_key_fps'
+        : sql.includes('groq_model')
+          ? 'groq_model'
+          : String(params[0]);
       const val = this.appMeta.get(key);
       return qr((val !== undefined ? [{ value: val }] : []) as unknown as T[]);
     }
 
     if (sql.startsWith('INSERT INTO app_meta')) {
-      this.appMeta.set('seeded_env_key_fps', String(params[0]));
+      if (sql.includes("'seeded_env_key_fps'")) {
+        this.appMeta.set('seeded_env_key_fps', String(params[0]));
+      } else if (sql.includes("'groq_model'")) {
+        this.appMeta.set('groq_model', String(params[0]));
+      } else {
+        this.appMeta.set(String(params[0]), String(params[1]));
+      }
       return qr([] as T[], 1);
     }
 
@@ -506,6 +533,17 @@ export class InMemoryPgExecutor implements DbExecutor {
       const rows = Array.from(this.geminiKeys.values()).sort((a, b) =>
         String(a.created_at).localeCompare(String(b.created_at))
       );
+      return qr(rows as T[]);
+    }
+
+    if (
+      sql ===
+      'SELECT * FROM gemini_api_keys WHERE provider = $1 ORDER BY created_at ASC'
+    ) {
+      const provider = String(params[0]);
+      const rows = Array.from(this.geminiKeys.values())
+        .filter((k) => (k.provider || 'gemini') === provider)
+        .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
       return qr(rows as T[]);
     }
 
@@ -525,6 +563,14 @@ export class InMemoryPgExecutor implements DbExecutor {
       return qr([{ cnt: String(this.geminiKeys.size) }] as unknown as T[]);
     }
 
+    if (sql === 'SELECT COUNT(*) AS cnt FROM gemini_api_keys WHERE provider = $1') {
+      const provider = String(params[0]);
+      const cnt = Array.from(this.geminiKeys.values()).filter(
+        (k) => (k.provider || 'gemini') === provider
+      ).length;
+      return qr([{ cnt: String(cnt) }] as unknown as T[]);
+    }
+
     if (sql.startsWith("SELECT COUNT(*) AS cnt FROM gemini_api_keys WHERE status IN")) {
       const cnt = Array.from(this.geminiKeys.values()).filter(
         (k) => k.status === 'active' || k.status === 'rate_limited'
@@ -533,7 +579,8 @@ export class InMemoryPgExecutor implements DbExecutor {
     }
 
     if (sql.startsWith('INSERT INTO gemini_api_keys')) {
-      const fp = String(params[4]);
+      const isEnvSeed = sql.includes("'env'");
+      const fp = String(params[5]);
       const exists = Array.from(this.geminiKeys.values()).some(
         (k) => k.key_fingerprint === fp
       );
@@ -541,14 +588,14 @@ export class InMemoryPgExecutor implements DbExecutor {
         if (sql.includes('ON CONFLICT')) return qr([] as T[], 0);
         throw new Error('Duplicate key_fingerprint');
       }
-      const isEnvSeed = sql.includes("'env'");
       const row: Record<string, unknown> = isEnvSeed
         ? {
             id: params[0],
-            label: params[1],
-            api_key_encrypted: params[2],
-            masked_key: params[3],
-            key_fingerprint: params[4],
+            provider: params[1],
+            label: params[2],
+            api_key_encrypted: params[3],
+            masked_key: params[4],
+            key_fingerprint: params[5],
             source: 'env',
             status: 'active',
             cooldown_until: null,
@@ -556,24 +603,25 @@ export class InMemoryPgExecutor implements DbExecutor {
             total_requests: 0,
             last_used_at: null,
             last_error: null,
-            created_at: params[5],
-            updated_at: params[6],
+            created_at: params[6],
+            updated_at: params[7],
           }
         : {
             id: params[0],
-            label: params[1],
-            api_key_encrypted: params[2],
-            masked_key: params[3],
-            key_fingerprint: params[4],
+            provider: params[1],
+            label: params[2],
+            api_key_encrypted: params[3],
+            masked_key: params[4],
+            key_fingerprint: params[5],
             source: 'ui',
-            status: params[5],
-            cooldown_until: params[6],
+            status: params[6],
+            cooldown_until: params[7],
             consecutive_failures: 0,
             total_requests: 0,
             last_used_at: null,
-            last_error: params[7],
-            created_at: params[8],
-            updated_at: params[9],
+            last_error: params[8],
+            created_at: params[9],
+            updated_at: params[10],
           };
       this.geminiKeys.set(String(row.id), row);
       return qr([] as T[], 1);
@@ -585,9 +633,11 @@ export class InMemoryPgExecutor implements DbExecutor {
     }
 
     if (sql.startsWith("UPDATE gemini_api_keys SET status = 'active', cooldown_until = NULL, updated_at")) {
-      const nowIso = String(params[1]);
+      const provider = String(params[1]);
+      const nowIso = String(params[2]);
       for (const k of this.geminiKeys.values()) {
         if (
+          (k.provider || 'gemini') === provider &&
           k.status === 'rate_limited' &&
           k.cooldown_until &&
           String(k.cooldown_until) <= nowIso
@@ -600,9 +650,10 @@ export class InMemoryPgExecutor implements DbExecutor {
       return qr([] as T[], 0);
     }
 
-    if (sql.startsWith("SELECT * FROM gemini_api_keys WHERE status = 'active'")) {
+    if (sql.startsWith("SELECT * FROM gemini_api_keys WHERE provider = $1 AND status = 'active'")) {
+      const provider = String(params[0]);
       const rows = Array.from(this.geminiKeys.values())
-        .filter((k) => k.status === 'active')
+        .filter((k) => (k.provider || 'gemini') === provider && k.status === 'active')
         .sort((a, b) =>
           String(a.last_used_at || '').localeCompare(String(b.last_used_at || '')) ||
           Number(a.consecutive_failures) - Number(b.consecutive_failures) ||
@@ -612,8 +663,14 @@ export class InMemoryPgExecutor implements DbExecutor {
     }
 
     if (sql.startsWith('SELECT MIN(cooldown_until) AS next_cd')) {
+      const provider = String(params[0]);
       const cds = Array.from(this.geminiKeys.values())
-        .filter((k) => k.status === 'rate_limited' && k.cooldown_until)
+        .filter(
+          (k) =>
+            (k.provider || 'gemini') === provider &&
+            k.status === 'rate_limited' &&
+            k.cooldown_until
+        )
         .map((k) => String(k.cooldown_until))
         .sort();
       return qr([{ next_cd: cds[0] ?? null }] as unknown as T[]);

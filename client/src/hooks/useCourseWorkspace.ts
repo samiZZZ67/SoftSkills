@@ -12,13 +12,14 @@ export type PendingCourseAction =
   | 'rebuild'
   | 'pause'
   | 'resume'
+  | 'schedule'
   | 'send-day'
   | 'delete'
   | null;
 
 export interface BusyLessonAction {
   lessonId: string;
-  action: 'regenerate' | 'send';
+  action: 'regenerate' | 'send' | 'resend';
 }
 
 export function useCourseWorkspace() {
@@ -352,6 +353,68 @@ export function useCourseWorkspace() {
     [notify, refreshCourseDetail, selectedCourse]
   );
 
+  const resendLesson = useCallback(
+    async (lesson: Lesson) => {
+      if (lessonLockRef.current) return;
+      lessonLockRef.current = true;
+      setBusyLesson({ lessonId: lesson.id, action: 'resend' });
+      try {
+        const res = await api.resendLesson(lesson.id);
+        setLessons((prev) =>
+          prev.map((l) => (l.id === res.lesson.id ? res.lesson : l))
+        );
+        setSelectedCourse(res.course);
+        setDeliveryLogs(res.deliveryLogs);
+        notify('success', `Resent ${lesson.filename} to Telegram.`);
+      } catch (err) {
+        notify(
+          'error',
+          err instanceof Error ? err.message : 'Failed to resend lesson.'
+        );
+        if (selectedCourse) {
+          await refreshCourseDetail(selectedCourse.id).catch(() => {});
+        }
+      } finally {
+        lessonLockRef.current = false;
+        setBusyLesson(null);
+      }
+    },
+    [notify, refreshCourseDetail, selectedCourse]
+  );
+
+  const overrideCourseSchedule = useCallback(
+    async (payload: {
+      next_delivery_date?: string;
+      next_delivery_time?: string;
+      daily_send_time?: string;
+      timezone?: string;
+      next_due_day?: number | null;
+    }) => {
+      if (!selectedCourse || courseActionLockRef.current) return false;
+      courseActionLockRef.current = true;
+      setPendingAction('schedule');
+      try {
+        const { course } = await api.overrideCourseSchedule(
+          selectedCourse.id,
+          payload
+        );
+        updateSelectedCourse(course);
+        notify('success', 'Delivery schedule updated.');
+        return true;
+      } catch (err) {
+        notify(
+          'error',
+          err instanceof Error ? err.message : 'Failed to update schedule.'
+        );
+        return false;
+      } finally {
+        courseActionLockRef.current = false;
+        setPendingAction(null);
+      }
+    },
+    [notify, selectedCourse, updateSelectedCourse]
+  );
+
   return {
     courses,
     selectedCourseId,
@@ -371,8 +434,11 @@ export function useCourseWorkspace() {
     pauseCourse,
     resumeCourse,
     sendDueDayNow,
+    overrideCourseSchedule,
     deleteSelectedCourse,
     regenerateLesson,
     sendLessonNow,
+    resendLesson,
+    refreshCourseDetail,
   };
 }

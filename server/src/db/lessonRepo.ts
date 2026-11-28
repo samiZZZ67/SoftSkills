@@ -9,7 +9,11 @@ export type LessonStatus =
   | 'delivered'
   | 'failed';
 
-export type DeliveryMode = 'scheduled' | 'manual_override' | 'retry';
+export type DeliveryMode =
+  | 'scheduled'
+  | 'manual_override'
+  | 'manual_resend'
+  | 'retry';
 
 export interface LessonRecord {
   id: string;
@@ -281,6 +285,29 @@ export async function updateLessonContentMeta(
   return getLessonById(lessonId, db);
 }
 
+async function claimLessonWithStatuses(
+  lessonId: string,
+  allowResend: boolean,
+  db: DbExecutor = getDb()
+): Promise<boolean> {
+  const now = new Date().toISOString();
+  const sql = allowResend
+    ? `UPDATE lessons
+       SET status = 'sending', updated_at = $1
+       WHERE id = $2
+         AND status = 'delivered'
+         AND has_content = TRUE
+       RETURNING id`
+    : `UPDATE lessons
+       SET status = 'sending', updated_at = $1
+       WHERE id = $2
+         AND status IN ('ready', 'failed')
+         AND has_content = TRUE
+       RETURNING id`;
+  const res = await db.query<{ id: string }>(sql, [now, lessonId]);
+  return (res.rowCount || 0) === 1;
+}
+
 /**
  * Atomically acquire send lock in PostgreSQL so concurrent cron ticks/clicks cannot double-send.
  */
@@ -288,17 +315,39 @@ export async function claimLessonForDelivery(
   lessonId: string,
   db: DbExecutor = getDb()
 ): Promise<boolean> {
+  return claimLessonWithStatuses(lessonId, false, db);
+}
+
+/**
+ * Atomically acquire send lock for an intentional manual resend of a previously delivered lesson.
+ */
+export async function claimLessonForResend(
+  lessonId: string,
+  db: DbExecutor = getDb()
+): Promise<boolean> {
+  return claimLessonWithStatuses(lessonId, true, db);
+}
+
+/**
+ * Restores a previously delivered lesson after a manual resend attempt fails,
+ * preserving its prior successful delivery record without turning it back into pending retry.
+ */
+export async function restoreLessonDeliveredState(
+  lessonId: string,
+  errorMessage: string,
+  db: DbExecutor = getDb()
+): Promise<LessonView | null> {
   const now = new Date().toISOString();
-  const res = await db.query<{ id: string }>(
-    `UPDATE lessons
-     SET status = 'sending', updated_at = $1
-     WHERE id = $2
-       AND status IN ('ready', 'failed')
-       AND has_content = TRUE
-     RETURNING id`,
-    [now, lessonId]
+  await db.query(
+    `UPDATE lessons SET
+      status = 'delivered',
+      last_error = $1,
+      updated_at = $2
+     WHERE id = $3`,
+    [errorMessage, now, lessonId]
   );
-  return (res.rowCount || 0) === 1;
+
+  return getLessonById(lessonId, db);
 }
 
 export async function markLessonDelivered(
