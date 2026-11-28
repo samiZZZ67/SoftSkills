@@ -189,31 +189,15 @@ textarea {
 }
 
 /* ==========================================================================
-   Main Workspace Layout & Collapsible / Hover-Expand Sidebar (Zero z-index)
+   Main Workspace Layout & Push-Aside Hover/Pin Sidebar (Zero z-index)
    ========================================================================== */
 
 .workspace {
   flex: 1;
-  display: grid;
-  grid-template-columns: var(--sidebar-rail-width) minmax(0, 1fr);
+  display: flex;
+  align-items: stretch;
   min-height: calc(100vh - var(--topbar-height));
   position: relative;
-  transition: grid-template-columns var(--duration-base) var(--ease-out);
-}
-
-.workspace--pinned {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-}
-
-.sidebar-spacer {
-  grid-column: 1;
-  grid-row: 1;
-  width: var(--sidebar-rail-width);
-  pointer-events: none;
-}
-
-.workspace--pinned .sidebar-spacer {
-  width: var(--sidebar-width);
 }
 
 .sidebar {
@@ -221,25 +205,21 @@ textarea {
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
+  flex: 0 0 var(--sidebar-rail-width);
   width: var(--sidebar-rail-width);
-  position: fixed;
+  position: sticky;
   top: var(--topbar-height);
-  left: 0;
-  bottom: 0;
   height: calc(100vh - var(--topbar-height));
   overflow: hidden;
   transition:
-    width var(--duration-base) var(--ease-out),
-    box-shadow var(--duration-base) var(--ease-out);
+    flex-basis var(--duration-base) var(--ease-out),
+    width var(--duration-base) var(--ease-out);
 }
 
-.sidebar--pinned {
-  width: var(--sidebar-width);
-}
-
+.sidebar--pinned,
 .sidebar--floating {
+  flex: 0 0 var(--sidebar-width);
   width: var(--sidebar-width);
-  box-shadow: var(--shadow-modal);
 }
 
 .sidebar-header {
@@ -457,8 +437,7 @@ textarea {
 
 /* Main Content Area */
 .workspace-main {
-  grid-column: 2;
-  grid-row: 1;
+  flex: 1;
   min-width: 0;
   padding: var(--space-6);
   display: flex;
@@ -2182,17 +2161,8 @@ textarea {
    ========================================================================== */
 
 @media (max-width: 1023px) {
-  .workspace,
-  .workspace--pinned {
-    grid-template-columns: 1fr;
-  }
-
-  .sidebar-spacer {
-    display: none;
-  }
-
-  .workspace-main {
-    grid-column: 1;
+  .workspace {
+    display: block;
   }
 
   .mobile-course-bar {
