@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'ctg-pwa-v2';
+const CACHE_VERSION = 'ctg-pwa-v3';
 const APP_SHELL_URLS = [
   '/',
   '/index.html',

@@ -9,8 +9,6 @@ import {
   History,
   Info,
   ListChecks,
-  LockKeyhole,
-  LogIn,
   SlidersHorizontal,
   Upload,
   X,
@@ -26,6 +24,7 @@ import { InstallAppModal } from './components/InstallAppModal/InstallAppModal';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal/KeyboardShortcutsModal';
 import { LessonPreviewModal } from './components/LessonPreviewModal/LessonPreviewModal';
 import { LessonWorkspace } from './components/LessonWorkspace/LessonWorkspace';
+import { LoginGate } from './components/LoginModal/LoginGate';
 import { LoginModal } from './components/LoginModal/LoginModal';
 import { PdfPreviewPanel } from './components/PdfPreviewPanel/PdfPreviewPanel';
 import { ReadingTimePanel } from './components/ReadingTimePanel/ReadingTimePanel';
@@ -396,7 +395,14 @@ export function App() {
         authenticated={auth.authenticated}
         authUsername={auth.username}
         authLocked={auth.isLocked}
-        onOpenLogin={() => setIsLoginOpen(true)}
+        onOpenLogin={() => {
+          const gateInput = document.getElementById('gate-login-username') as HTMLInputElement | null;
+          if (gateInput) {
+            gateInput.focus();
+          } else {
+            setIsLoginOpen(true);
+          }
+        }}
         onLogout={() => void auth.logout()}
       />
 
@@ -447,21 +453,14 @@ export function App() {
           </div>
         </main>
       ) : auth.isLocked ? (
-        <main className="workspace-main" style={{ paddingBottom: '24px' }}>
-          <div className="card empty-state auth-lock-wrap">
-            <div className="empty-state-icon" aria-hidden="true">
-              <LockKeyhole size={22} />
-            </div>
-            <h2 className="empty-state-title">Course to Telegram</h2>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setIsLoginOpen(true)}
-            >
-              <LogIn size={16} aria-hidden="true" />
-              <span>Login</span>
-            </button>
-          </div>
+        <main className="workspace-main auth-lock-main">
+          <LoginGate
+            authConfigured={auth.authConfigured}
+            onLogin={async (username, password) => {
+              await auth.login(username, password);
+              refreshHealth();
+            }}
+          />
         </main>
       ) : (
         <div className="workspace">
@@ -763,9 +762,9 @@ export function App() {
       )}
 
       <LoginModal
-        isOpen={isLoginOpen || (!auth.isCheckingAuth && auth.isLocked)}
+        isOpen={isLoginOpen}
         authConfigured={auth.authConfigured}
-        isBlocking={auth.isLocked}
+        isBlocking={false}
         onClose={() => setIsLoginOpen(false)}
         onLogin={async (username, password) => {
           await auth.login(username, password);

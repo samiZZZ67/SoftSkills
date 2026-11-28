@@ -2257,11 +2257,26 @@ textarea {
   }
 }
 
-.auth-lock-wrap {
+.auth-lock-main {
+  flex: 1;
+  justify-content: center;
+  align-items: center;
+  padding: 24px 12px;
+}
+
+.auth-lock-card {
   width: 100%;
-  max-width: 420px;
-  margin: 32px auto;
-  padding: var(--space-6);
+  max-width: 400px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.auth-lock-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .topbar-auth-label {

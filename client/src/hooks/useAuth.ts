@@ -27,7 +27,10 @@ export function useAuth() {
   }, []);
 
   useEffect(() => {
-    void refreshAuth();
+    async function check() {
+      await refreshAuth();
+    }
+    void check();
   }, [refreshAuth]);
 
   useEffect(() => {
@@ -71,7 +74,7 @@ export function useAuth() {
   return {
     ...status,
     isCheckingAuth,
-    isLocked: status.authRequired && !status.authenticated,
+    isLocked: !status.authenticated,
     refreshAuth,
     login,
     logout,
