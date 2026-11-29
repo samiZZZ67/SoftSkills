@@ -6,6 +6,7 @@ import {
   formatHoursMinutes,
   formatSubMinuteHint,
 } from '../../utils/readingTime';
+import { formatEthiopianDateTime } from '../../utils/schedule';
 
 interface ReadingTimePanelProps {
   course: Course;
@@ -353,7 +354,7 @@ export function ReadingTimePanel({
                       </td>
                       <td className="mono" style={{ fontSize: '12px', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>
                         {course.pdf_last_read_at
-                          ? new Date(course.pdf_last_read_at).toLocaleString()
+                          ? formatEthiopianDateTime(course.pdf_last_read_at)
                           : '—'}
                       </td>
                     </tr>
@@ -459,7 +460,7 @@ export function ReadingTimePanel({
 
                     <td className="mono" style={{ fontSize: '12px', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>
                       {lesson.last_read_at
-                        ? new Date(lesson.last_read_at).toLocaleString()
+                        ? formatEthiopianDateTime(lesson.last_read_at)
                         : '—'}
                     </td>
                   </tr>

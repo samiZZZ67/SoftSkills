@@ -5,6 +5,7 @@ import {
   formatHoursMinutes,
   formatSubMinuteHint,
 } from '../../utils/readingTime';
+import { formatEthiopianDateTime } from '../../utils/schedule';
 import { LessonStatusBadge } from '../StatusBadge/StatusBadge';
 
 interface LessonWorkspaceProps {
@@ -222,7 +223,7 @@ export function LessonWorkspace({
                   <td
                     title={
                       lesson.delivered_at
-                        ? new Date(lesson.delivered_at).toLocaleString()
+                        ? formatEthiopianDateTime(lesson.delivered_at)
                         : undefined
                     }
                   >

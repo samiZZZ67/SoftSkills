@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, ChevronDown, Loader2, Save } from 'lucide-react';
 import type { Course, DayNumberingMode } from '../../types/course';
+import { formatEthiopianYmd } from '../../utils/schedule';
 
 interface CourseScheduleCardProps {
   course: Course;
@@ -194,6 +195,9 @@ export function CourseScheduleCard({
                 disabled={isLocked || isSaving}
                 onChange={(e) => onChangeNextDeliveryDate(e.target.value)}
               />
+              {nextDeliveryDate && (
+                <span className="field-hint">{formatEthiopianYmd(nextDeliveryDate)}</span>
+              )}
             </div>
 
             <div className="field">

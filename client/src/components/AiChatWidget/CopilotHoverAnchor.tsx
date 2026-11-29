@@ -5,7 +5,7 @@ interface CopilotHoverAnchorProps {
 }
 
 type AnchorSource =
-  | { kind: 'element'; element: Element; text: string }
+  | { kind: 'element'; element: Element; text: string; box: DOMRect }
   | { kind: 'selection'; range: Range; text: string };
 
 interface AnchorLayout {
@@ -14,13 +14,13 @@ interface AnchorLayout {
   text: string;
 }
 
-const TEXT_TARGET_SELECTOR =
-  'p, h1, h2, h3, h4, li, pre, blockquote, td, .panel-subtitle, .empty-state-desc, .alert span';
+const READABLE_BLOCK_SELECTOR =
+  'p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, td, .panel-subtitle, .empty-state-desc, .alert span, .course-title';
 
-const IGNORED_ANCESTOR_SELECTOR =
-  '.ai-widget-root, .ai-copilot-anchor, button, input, textarea, select, label, [role="tab"], [role="button"]';
+const CONTROL_BLOCK_SELECTOR =
+  '.ai-widget-root, .ai-copilot-anchor, button, input, textarea, select, [role="tab"], [role="button"], [role="menuitem"]';
 
-const DOT_SIZE = 10;
+const DOT_HIT_PAD = 18;
 
 function canUseHover(): boolean {
   return (
@@ -29,69 +29,14 @@ function canUseHover(): boolean {
   );
 }
 
-function isIgnoredElement(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return true;
-  return Boolean(target.closest(IGNORED_ANCESTOR_SELECTOR));
-}
-
-function measureElementTextRect(el: Element): DOMRect | null {
-  if (!el.isConnected) return null;
-  const elRect = el.getBoundingClientRect();
-  if (elRect.width === 0 && elRect.height === 0) return null;
-
-  try {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const rects = Array.from(range.getClientRects()).filter(
-      (r) => r.width > 0 && r.height > 0
-    );
-    if (rects.length > 0) {
-      let minTop = Infinity;
-      let minLeft = Infinity;
-      let maxRight = -Infinity;
-      let maxBottom = -Infinity;
-      for (const r of rects) {
-        if (r.top < minTop) minTop = r.top;
-        if (r.left < minLeft) minLeft = r.left;
-        if (r.right > maxRight) maxRight = r.right;
-        if (r.bottom > maxBottom) maxBottom = r.bottom;
-      }
-      return new DOMRect(
-        Math.max(elRect.left, minLeft),
-        Math.max(elRect.top, minTop),
-        Math.min(elRect.right, maxRight) - Math.max(elRect.left, minLeft),
-        Math.min(elRect.bottom, maxBottom) - Math.max(elRect.top, minTop)
-      );
-    }
-  } catch {
-    // Fallback to element box
-  }
-
-  return elRect;
-}
-
 function measureSelectionRect(range: Range): DOMRect | null {
   try {
     const rects = Array.from(range.getClientRects()).filter(
       (r) => r.width > 0 && r.height > 0
     );
     if (rects.length > 0) {
-      let minTop = Infinity;
-      let minLeft = Infinity;
-      let maxRight = -Infinity;
-      let maxBottom = -Infinity;
-      for (const r of rects) {
-        if (r.top < minTop) minTop = r.top;
-        if (r.left < minLeft) minLeft = r.left;
-        if (r.right > maxRight) maxRight = r.right;
-        if (r.bottom > maxBottom) maxBottom = r.bottom;
-      }
-      return new DOMRect(
-        minLeft,
-        minTop,
-        maxRight - minLeft,
-        maxBottom - minTop
-      );
+      const last = rects[rects.length - 1];
+      return last;
     }
     const rect = range.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return null;
@@ -101,45 +46,61 @@ function measureSelectionRect(range: Range): DOMRect | null {
   }
 }
 
-function computeAnchorLayout(source: AnchorSource): AnchorLayout | null {
-  const rect =
-    source.kind === 'selection'
-      ? measureSelectionRect(source.range)
-      : measureElementTextRect(source.element);
+function clampCursorAnchor(x: number, y: number, text: string): AnchorLayout {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const left = Math.max(8, Math.min(vw - DOT_HIT_PAD - 8, x + 14));
+  const top = Math.max(14, Math.min(vh - DOT_HIT_PAD - 8, y - 10));
+  return { top, left, text };
+}
 
+function computeSelectionAnchor(range: Range, text: string): AnchorLayout | null {
+  const rect = measureSelectionRect(range);
   if (!rect) return null;
   if (rect.bottom < 4 || rect.top > window.innerHeight - 4) return null;
 
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const top = Math.max(8, Math.min(vh - DOT_SIZE - 8, rect.top + 2));
+  const top = Math.max(14, Math.min(vh - DOT_HIT_PAD - 8, rect.top + rect.height / 2));
+  const left = Math.max(8, Math.min(vw - DOT_HIT_PAD - 8, rect.right + 6));
+  return { top, left, text };
+}
 
-  let left = rect.right + 8;
-  if (left > vw - 18) {
-    left = rect.left >= 20 ? rect.left - 16 : vw - 18;
+function findReadableAtPoint(x: number, y: number): { element: Element; text: string; box: DOMRect } | null {
+  const hit = document.elementFromPoint(x, y);
+  if (!hit) return null;
+  if (hit.closest(CONTROL_BLOCK_SELECTOR)) return null;
+
+  const block = hit.closest(READABLE_BLOCK_SELECTOR);
+  if (block) {
+    const text = (block as HTMLElement).innerText?.trim() || '';
+    if (text.length >= 3) {
+      return { element: block, text: text.slice(0, 4000), box: block.getBoundingClientRect() };
+    }
   }
-  left = Math.max(6, Math.min(vw - 16, left));
 
-  return {
-    top,
-    left,
-    text: source.text,
-  };
+  // Fallback for multi-node text containers (like direct text inside markdown-body divs)
+  const mdParent = hit.closest('.markdown-body');
+  if (mdParent) {
+    const text = (hit as HTMLElement).innerText?.trim() || '';
+    if (text.length >= 3) {
+      return { element: hit, text: text.slice(0, 4000), box: hit.getBoundingClientRect() };
+    }
+  }
+
+  return null;
 }
 
 export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) {
   const [anchor, setAnchor] = useState<AnchorLayout | null>(null);
 
   const sourceRef = useRef<AnchorSource | null>(null);
-  const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerOnAnchorRef = useRef(false);
+  const lastCursorRef = useRef<{ x: number; y: number } | null>(null);
+  const rafMoveRef = useRef<number | null>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const rafScrollRef = useRef<number | null>(null);
 
-  const clearTimers = useCallback(() => {
-    if (showTimerRef.current) {
-      clearTimeout(showTimerRef.current);
-      showTimerRef.current = null;
-    }
+  const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current) {
       clearTimeout(hideTimerRef.current);
       hideTimerRef.current = null;
@@ -147,84 +108,82 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
   }, []);
 
   const hideImmediately = useCallback(() => {
-    clearTimers();
+    clearHideTimer();
     sourceRef.current = null;
     setAnchor(null);
-  }, [clearTimers]);
+  }, [clearHideTimer]);
 
   useEffect(() => {
-    const scheduleHide = () => {
-      if (showTimerRef.current) {
-        clearTimeout(showTimerRef.current);
-        showTimerRef.current = null;
-      }
-      if (sourceRef.current?.kind === 'selection') return;
-      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    const scheduleHide = (delayMs: number = 280) => {
+      if (pointerOnAnchorRef.current || sourceRef.current?.kind === 'selection') return;
+      clearHideTimer();
       hideTimerRef.current = setTimeout(() => {
-        if (sourceRef.current?.kind === 'selection') return;
+        if (pointerOnAnchorRef.current || sourceRef.current?.kind === 'selection') return;
         sourceRef.current = null;
         setAnchor(null);
-      }, 220);
+      }, delayMs);
     };
 
-    const onPointerOver = (e: PointerEvent) => {
-      if (e.pointerType !== 'mouse' || !canUseHover()) return;
-
-      if (e.target instanceof Element && e.target.closest('.ai-copilot-anchor')) {
-        if (hideTimerRef.current) {
-          clearTimeout(hideTimerRef.current);
-          hideTimerRef.current = null;
-        }
-        return;
-      }
+    const processPointerPosition = (x: number, y: number) => {
+      if (pointerOnAnchorRef.current) return;
 
       const activeSelText = window.getSelection()?.toString().trim() || '';
       if (activeSelText && sourceRef.current?.kind === 'selection') {
         return;
       }
 
-      if (isIgnoredElement(e.target)) {
-        scheduleHide();
+      const hit = document.elementFromPoint(x, y);
+      if (hit?.closest('.ai-copilot-anchor')) {
+        clearHideTimer();
         return;
       }
 
-      const targetEl = (e.target as Element).closest(TEXT_TARGET_SELECTOR);
-      if (!targetEl) {
-        scheduleHide();
+      if (hit?.closest(CONTROL_BLOCK_SELECTOR)) {
+        scheduleHide(140);
         return;
       }
 
-      const rawText = (targetEl as HTMLElement).innerText?.trim() || '';
-      if (rawText.length < 3) {
-        scheduleHide();
-        return;
-      }
-
-      if (hideTimerRef.current) {
-        clearTimeout(hideTimerRef.current);
-        hideTimerRef.current = null;
-      }
-
-      if (
-        sourceRef.current?.kind === 'element' &&
-        sourceRef.current.element === targetEl
-      ) {
-        return;
-      }
-
-      if (showTimerRef.current) clearTimeout(showTimerRef.current);
-      showTimerRef.current = setTimeout(() => {
-        const nextSource: AnchorSource = {
+      const found = findReadableAtPoint(x, y);
+      if (found) {
+        clearHideTimer();
+        sourceRef.current = {
           kind: 'element',
-          element: targetEl,
-          text: rawText.slice(0, 4000),
+          element: found.element,
+          text: found.text,
+          box: found.box,
         };
-        const nextLayout = computeAnchorLayout(nextSource);
-        if (nextLayout) {
-          sourceRef.current = nextSource;
-          setAnchor(nextLayout);
+        setAnchor(clampCursorAnchor(x, y, found.text));
+        return;
+      }
+
+      // If pointer briefly drifted slightly past the right/end edge of a wrapped sentence,
+      // keep following cleanly instead of stopping abruptly before sentence end!
+      if (sourceRef.current?.kind === 'element' && sourceRef.current.element.isConnected) {
+        const box = sourceRef.current.element.getBoundingClientRect();
+        const withinCushion =
+          x >= box.left - 16 &&
+          x <= box.right + 44 &&
+          y >= box.top - 10 &&
+          y <= box.bottom + 10;
+        if (withinCushion) {
+          clearHideTimer();
+          setAnchor(clampCursorAnchor(x, y, sourceRef.current.text));
+          return;
         }
-      }, 110);
+      }
+
+      scheduleHide(260);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse' || !canUseHover()) return;
+      lastCursorRef.current = { x: e.clientX, y: e.clientY };
+      if (rafMoveRef.current !== null) return;
+      rafMoveRef.current = requestAnimationFrame(() => {
+        rafMoveRef.current = null;
+        if (!lastCursorRef.current) return;
+        processPointerPosition(lastCursorRef.current.x, lastCursorRef.current.y);
+      });
     };
 
     const onSelectionChange = () => {
@@ -244,36 +203,29 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
           ? range.commonAncestorContainer
           : range.commonAncestorContainer.parentElement;
 
-      if (!containerEl || isIgnoredElement(containerEl)) return;
+      if (!containerEl || containerEl.closest(CONTROL_BLOCK_SELECTOR)) return;
 
-      if (showTimerRef.current) clearTimeout(showTimerRef.current);
-      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-
-      const nextSource: AnchorSource = {
-        kind: 'selection',
-        range: range.cloneRange(),
-        text: selectedText.slice(0, 4000),
-      };
-      const nextLayout = computeAnchorLayout(nextSource);
-      if (nextLayout) {
-        sourceRef.current = nextSource;
-        setAnchor(nextLayout);
+      clearHideTimer();
+      const text = selectedText.slice(0, 4000);
+      const layout = computeSelectionAnchor(range, text);
+      if (layout) {
+        sourceRef.current = { kind: 'selection', range: range.cloneRange(), text };
+        setAnchor(layout);
       }
     };
 
     const onScrollOrResize = () => {
       if (!sourceRef.current) return;
-      if (rafScrollRef.current !== null) return;
-      rafScrollRef.current = requestAnimationFrame(() => {
-        rafScrollRef.current = null;
-        if (!sourceRef.current) return;
-        const nextLayout = computeAnchorLayout(sourceRef.current);
-        if (!nextLayout) {
-          hideImmediately();
-        } else {
-          setAnchor(nextLayout);
-        }
-      });
+      if (sourceRef.current.kind === 'selection') {
+        const layout = computeSelectionAnchor(
+          sourceRef.current.range,
+          sourceRef.current.text
+        );
+        if (!layout) hideImmediately();
+        else setAnchor(layout);
+      } else if (lastCursorRef.current) {
+        processPointerPosition(lastCursorRef.current.x, lastCursorRef.current.y);
+      }
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -282,32 +234,32 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
       }
     };
 
-    document.addEventListener('pointerover', onPointerOver);
+    document.addEventListener('pointermove', onPointerMove, { passive: true });
     document.addEventListener('selectionchange', onSelectionChange);
-    document.documentElement.addEventListener('mouseleave', scheduleHide);
+    document.documentElement.addEventListener('mouseleave', () => scheduleHide(160));
     window.addEventListener('scroll', onScrollOrResize, true);
     window.addEventListener('resize', onScrollOrResize);
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
-      clearTimers();
-      if (rafScrollRef.current !== null) {
-        cancelAnimationFrame(rafScrollRef.current);
+      clearHideTimer();
+      if (rafMoveRef.current !== null) {
+        cancelAnimationFrame(rafMoveRef.current);
       }
-      document.removeEventListener('pointerover', onPointerOver);
+      document.removeEventListener('pointermove', onPointerMove);
       document.removeEventListener('selectionchange', onSelectionChange);
-      document.documentElement.removeEventListener('mouseleave', scheduleHide);
       window.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('resize', onScrollOrResize);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [clearTimers, hideImmediately]);
+  }, [clearHideTimer, hideImmediately]);
 
   if (!anchor) return null;
 
   function handleActivate() {
     if (!anchor) return;
     const text = anchor.text;
+    pointerOnAnchorRef.current = false;
     hideImmediately();
     onTransferText(text);
   }
@@ -317,13 +269,13 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
       className="ai-copilot-anchor"
       style={{ top: `${anchor.top}px`, left: `${anchor.left}px` }}
       onPointerEnter={() => {
-        if (hideTimerRef.current) {
-          clearTimeout(hideTimerRef.current);
-          hideTimerRef.current = null;
-        }
+        pointerOnAnchorRef.current = true;
+        clearHideTimer();
       }}
       onPointerLeave={() => {
+        pointerOnAnchorRef.current = false;
         if (sourceRef.current?.kind !== 'selection') {
+          clearHideTimer();
           hideTimerRef.current = setTimeout(() => {
             sourceRef.current = null;
             setAnchor(null);
@@ -335,7 +287,7 @@ export function CopilotHoverAnchor({ onTransferText }: CopilotHoverAnchorProps) 
         type="button"
         className="ai-copilot-dot"
         aria-label="Insert text into AI chat"
-        title="Insert text into AI chat"
+        title="Ask AI about this text"
         onMouseDown={(e) => e.preventDefault()}
         onClick={handleActivate}
       />

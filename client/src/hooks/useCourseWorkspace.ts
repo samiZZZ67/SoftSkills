@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { Course, DeliveryLog, Lesson } from '../types/course';
+import {
+  cacheCourseDetailSnapshot,
+  cacheCoursesList,
+  cacheLessonMarkdownText,
+  loadCachedCourseDetailSnapshot,
+  loadCachedCoursesList,
+  readOfflineReadingQueue,
+  setOfflineLessonQueueEntry,
+  setOfflinePdfQueueEntry,
+} from '../utils/offlineReadingQueue';
 import { computeCourseReadingStats } from '../utils/readingTime';
 
 export interface BannerNotice {
@@ -129,7 +139,29 @@ export function useCourseWorkspace(enabled: boolean = true) {
 
   const refreshCourseDetail = useCallback(
     async (courseId: string) => {
-      const detail = await api.getCourseDetail(courseId);
+      let detail: {
+        course: Course;
+        lessons: Lesson[];
+        deliveryLogs: DeliveryLog[];
+      };
+
+      try {
+        detail = await api.getCourseDetail(courseId);
+        cacheCourseDetailSnapshot(courseId, detail);
+        for (const item of detail.lessons) {
+          if (item.markdown_content) {
+            cacheLessonMarkdownText(item.id, item.markdown_content);
+          }
+        }
+      } catch (err) {
+        const isOffline =
+          (err instanceof ApiError && (err.status === 0 || err.status === 503)) ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false);
+        const cached = isOffline ? loadCachedCourseDetailSnapshot(courseId) : null;
+        if (!cached) throw err;
+        detail = cached;
+      }
+
       const mergedLessons = mergePendingIntoLessons(detail.lessons);
       const mergedCourse = applyReadingSummaryToCourse(
         detail.course,
@@ -145,6 +177,29 @@ export function useCourseWorkspace(enabled: boolean = true) {
     [applyReadingSummaryToCourse, mergePendingIntoLessons]
   );
 
+  const hydrateOfflineQueueToRefs = useCallback(() => {
+    const queue = readOfflineReadingQueue();
+    for (const [lessonId, entry] of Object.entries(queue.lessons)) {
+      if (entry.deltaSeconds > 0 && !unsyncedSecondsRef.current.has(lessonId)) {
+        unsyncedSecondsRef.current.set(lessonId, entry.deltaSeconds);
+      }
+      if (
+        entry.readProgress !== undefined &&
+        !pendingProgressRef.current.has(lessonId)
+      ) {
+        pendingProgressRef.current.set(lessonId, {
+          value: entry.readProgress,
+          allowDecrease: entry.allowDecrease,
+        });
+      }
+    }
+    for (const [courseId, entry] of Object.entries(queue.pdfs)) {
+      if (entry.deltaSeconds > 0 && !unsyncedPdfSecondsRef.current.has(courseId)) {
+        unsyncedPdfSecondsRef.current.set(courseId, entry.deltaSeconds);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     if (!enabled) {
       setIsLoadingCourses(false);
@@ -156,15 +211,40 @@ export function useCourseWorkspace(enabled: boolean = true) {
       return;
     }
 
+    hydrateOfflineQueueToRefs();
+
     let cancelled = false;
     setIsLoadingCourses(true);
     async function boot() {
       try {
-        const coursesRes = await api.listCourses();
+        let fetchedCourses: Course[];
+        try {
+          const coursesRes = await api.listCourses();
+          fetchedCourses = coursesRes.courses;
+          cacheCoursesList(fetchedCourses);
+        } catch (err) {
+          const isOffline =
+            (err instanceof ApiError && (err.status === 0 || err.status === 503)) ||
+            (typeof navigator !== 'undefined' && navigator.onLine === false);
+          const cachedCourses = isOffline ? loadCachedCoursesList() : null;
+          if (!cachedCourses) throw err;
+          fetchedCourses = cachedCourses;
+        }
+
         if (cancelled) return;
-        setCourses(coursesRes.courses);
-        if (coursesRes.courses.length > 0) {
-          const firstId = coursesRes.courses[0].id;
+        const hydratedCourses = fetchedCourses.map((c) => {
+          const extraPdf = unsyncedPdfSecondsRef.current.get(c.id) || 0;
+          return extraPdf > 0
+            ? {
+                ...c,
+                pdf_reading_seconds: Math.max(0, (c.pdf_reading_seconds || 0) + extraPdf),
+                total_reading_seconds: Math.max(0, (c.total_reading_seconds || 0) + extraPdf),
+              }
+            : c;
+        });
+        setCourses(hydratedCourses);
+        if (hydratedCourses.length > 0) {
+          const firstId = hydratedCourses[0].id;
           setSelectedCourseId(firstId);
           await refreshCourseDetail(firstId);
         }
@@ -184,7 +264,7 @@ export function useCourseWorkspace(enabled: boolean = true) {
       cancelled = true;
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     };
-  }, [enabled, notify, refreshCourseDetail]);
+  }, [enabled, hydrateOfflineQueueToRefs, notify, refreshCourseDetail]);
 
   useEffect(() => {
     if (!selectedCourse) return;
@@ -535,6 +615,14 @@ export function useCourseWorkspace(enabled: boolean = true) {
       }
 
       const nowIso = new Date().toISOString();
+      const persistedSecs = unsyncedSecondsRef.current.get(lessonId) || 0;
+      const persistedProg = pendingProgressRef.current.get(lessonId);
+      setOfflineLessonQueueEntry(lessonId, {
+        deltaSeconds: persistedSecs,
+        readProgress: persistedProg?.value,
+        allowDecrease: persistedProg?.allowDecrease,
+        lastReadAt: nowIso,
+      });
       setLessons((prevLessons) => {
         let targetCourseId: string | null = null;
         let changed = false;
@@ -600,6 +688,9 @@ export function useCourseWorkspace(enabled: boolean = true) {
 
   const flushLessonReading = useCallback(
     async (lessonId: string, useKeepalive: boolean = false) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
       if (!useKeepalive && inFlightFlushRef.current.has(lessonId)) {
         pendingReflushRef.current.add(lessonId);
         return;
@@ -610,6 +701,7 @@ export function useCourseWorkspace(enabled: boolean = true) {
 
       unsyncedSecondsRef.current.delete(lessonId);
       pendingProgressRef.current.delete(lessonId);
+      setOfflineLessonQueueEntry(lessonId, null);
       inFlightFlushRef.current.add(lessonId);
 
       try {
@@ -646,7 +738,7 @@ export function useCourseWorkspace(enabled: boolean = true) {
           return nextLessons;
         });
       } catch {
-        // Re-queue unsynced deltas so reading data is preserved on transient errors
+        // Re-queue unsynced deltas in memory + localStorage so offline reading is preserved
         if (deltaSeconds > 0) {
           unsyncedSecondsRef.current.set(
             lessonId,
@@ -656,6 +748,14 @@ export function useCourseWorkspace(enabled: boolean = true) {
         if (pendingProg && !pendingProgressRef.current.has(lessonId)) {
           pendingProgressRef.current.set(lessonId, pendingProg);
         }
+        const totalQueuedSecs = unsyncedSecondsRef.current.get(lessonId) || 0;
+        const queuedProg = pendingProgressRef.current.get(lessonId);
+        setOfflineLessonQueueEntry(lessonId, {
+          deltaSeconds: totalQueuedSecs,
+          readProgress: queuedProg?.value,
+          allowDecrease: queuedProg?.allowDecrease,
+          lastReadAt: new Date().toISOString(),
+        });
       } finally {
         inFlightFlushRef.current.delete(lessonId);
         if (
@@ -684,6 +784,10 @@ export function useCourseWorkspace(enabled: boolean = true) {
       );
 
       const nowIso = new Date().toISOString();
+      setOfflinePdfQueueEntry(courseId, {
+        deltaSeconds: unsyncedPdfSecondsRef.current.get(courseId) || 0,
+        lastReadAt: nowIso,
+      });
       const applyPdfDelta = (c: Course): Course =>
         c.id === courseId
           ? {
@@ -708,6 +812,9 @@ export function useCourseWorkspace(enabled: boolean = true) {
 
   const flushCoursePdfReading = useCallback(
     async (courseId: string, useKeepalive: boolean = false) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
       if (!useKeepalive && inFlightPdfFlushRef.current.has(courseId)) {
         pendingPdfReflushRef.current.add(courseId);
         return;
@@ -716,6 +823,7 @@ export function useCourseWorkspace(enabled: boolean = true) {
       if (deltaSeconds === 0) return;
 
       unsyncedPdfSecondsRef.current.delete(courseId);
+      setOfflinePdfQueueEntry(courseId, null);
       inFlightPdfFlushRef.current.add(courseId);
 
       try {
@@ -758,6 +866,10 @@ export function useCourseWorkspace(enabled: boolean = true) {
           courseId,
           (unsyncedPdfSecondsRef.current.get(courseId) || 0) + deltaSeconds
         );
+        setOfflinePdfQueueEntry(courseId, {
+          deltaSeconds: unsyncedPdfSecondsRef.current.get(courseId) || 0,
+          lastReadAt: new Date().toISOString(),
+        });
       } finally {
         inFlightPdfFlushRef.current.delete(courseId);
         if (
@@ -770,6 +882,30 @@ export function useCourseWorkspace(enabled: boolean = true) {
     },
     [applyReadingSummaryToCourse]
   );
+
+  // Flush any persisted offline reading time whenever network reconnects or workspace unlocks
+  useEffect(() => {
+    if (!enabled) return;
+
+    const flushAllOffline = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const lessonIds = new Set<string>([
+        ...unsyncedSecondsRef.current.keys(),
+        ...pendingProgressRef.current.keys(),
+      ]);
+      for (const lessonId of lessonIds) {
+        void flushLessonReading(lessonId, false);
+      }
+      const courseIds = Array.from(unsyncedPdfSecondsRef.current.keys());
+      for (const courseId of courseIds) {
+        void flushCoursePdfReading(courseId, false);
+      }
+    };
+
+    flushAllOffline();
+    window.addEventListener('online', flushAllOffline);
+    return () => window.removeEventListener('online', flushAllOffline);
+  }, [enabled, flushCoursePdfReading, flushLessonReading]);
 
   return {
     courses,

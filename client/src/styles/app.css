@@ -1971,8 +1971,8 @@ textarea {
 .ai-copilot-anchor {
   position: fixed;
   z-index: 120;
-  transform: translate(-50%, -100%);
-  padding: 3px;
+  transform: translate(0, -50%);
+  padding: 8px;
 }
 
 .ai-copilot-dot {
@@ -1997,7 +1997,7 @@ textarea {
   position: fixed;
   right: var(--space-6);
   bottom: var(--space-6);
-  z-index: 72;
+  z-index: 110;
   display: flex;
   flex-direction: column;
   align-items: flex-end;

@@ -1,4 +1,5 @@
-const CACHE_VERSION = 'ctg-pwa-v3';
+const CACHE_VERSION = 'ctg-pwa-v4';
+const API_CACHE_VERSION = 'ctg-api-v4';
 const APP_SHELL_URLS = [
   '/',
   '/index.html',
@@ -29,7 +30,12 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key.startsWith('ctg-pwa-') && key !== CACHE_VERSION)
+            .filter(
+              (key) =>
+                (key.startsWith('ctg-pwa-') || key.startsWith('ctg-api-')) &&
+                key !== CACHE_VERSION &&
+                key !== API_CACHE_VERSION
+            )
             .map((key) => caches.delete(key))
         )
       )
@@ -41,7 +47,24 @@ self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }
+  if (event.data && event.data.type === 'CLEAR_API_CACHE') {
+    event.waitUntil(caches.delete(API_CACHE_VERSION));
+  }
 });
+
+function isCacheableApiGet(pathname) {
+  if (pathname === '/api/health' || pathname === '/health') return true;
+  if (pathname === '/api/courses' || pathname.startsWith('/api/courses/')) {
+    return true;
+  }
+  if (
+    pathname.startsWith('/api/lessons/') &&
+    (pathname.endsWith('/content') || pathname.endsWith('/markdown'))
+  ) {
+    return true;
+  }
+  return false;
+}
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
@@ -50,15 +73,48 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept API calls, health endpoints, or Vite dev HMR paths
+  // Never intercept Vite dev HMR paths or auth endpoints
   if (
-    url.pathname.startsWith('/api/') ||
-    url.pathname === '/health' ||
+    url.pathname.startsWith('/api/auth/') ||
     url.pathname.startsWith('/@vite/') ||
     url.pathname.startsWith('/@react-refresh') ||
     url.pathname.startsWith('/src/') ||
     url.pathname.startsWith('/node_modules/')
   ) {
+    return;
+  }
+
+  // Network-first with offline cache fallback for read-only course/lesson/PDF GETs
+  if (isCacheableApiGet(url.pathname)) {
+    const cacheKey = new Request(url.origin + url.pathname, { method: 'GET' });
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            void caches
+              .open(API_CACHE_VERSION)
+              .then((cache) => cache.put(cacheKey, copy));
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cache = await caches.open(API_CACHE_VERSION);
+          const hit = await cache.match(cacheKey);
+          if (hit) return hit;
+          return new Response(
+            JSON.stringify({ error: 'Offline: content has not been cached yet.' }),
+            {
+              status: 503,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          );
+        })
+    );
+    return;
+  }
+
+  if (url.pathname.startsWith('/api/')) {
     return;
   }
 

@@ -52,23 +52,7 @@ function formatNextStripDate(iso: string | null | undefined, timeZone: string): 
   if (!iso || !Number.isFinite(Date.parse(iso))) {
     return '—';
   }
-  const date = new Date(iso);
-  try {
-    const dayPart = new Intl.DateTimeFormat(undefined, {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      timeZone,
-    }).format(date);
-    const timePart = new Intl.DateTimeFormat(undefined, {
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone,
-    }).format(date);
-    return `${dayPart} · ${timePart}`;
-  } catch {
-    return formatDateTimeInZone(iso, timeZone);
-  }
+  return formatDateTimeInZone(iso, timeZone);
 }
 
 function formatAccessibleMinuteCountdown(

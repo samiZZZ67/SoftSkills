@@ -283,6 +283,13 @@ export function AiChatWidget({
             className={`ai-chat-panel ${isExpanded ? 'ai-chat-panel--expanded' : ''}`}
             aria-label="AI Course Assistant"
             onMouseDown={() => setIsPinned(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setIsOpen(false);
+                setIsPinned(false);
+              }
+            }}
           >
             <div className="ai-chat-header">
               <div className="ai-chat-title-wrap" style={{ minWidth: 0, flex: 1 }}>

@@ -16,6 +16,10 @@ import remarkGfm from 'remark-gfm';
 import { api } from '../../api/client';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import type { Lesson } from '../../types/course';
+import {
+  cacheLessonMarkdownText,
+  loadCachedLessonMarkdownText,
+} from '../../utils/offlineReadingQueue';
 import { formatLiveReadingClock } from '../../utils/readingTime';
 
 const IDLE_TIMEOUT_MS = 60_000;
@@ -79,11 +83,21 @@ export function LessonPreviewModal({
     setError(null);
     try {
       const res = await api.getLessonContent(lessonId);
-      setContent(res.markdown_content || '');
+      const md = res.markdown_content || '';
+      if (md) {
+        cacheLessonMarkdownText(lessonId, md);
+      }
+      setContent(md);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to load lesson content.'
-      );
+      const cachedMd = loadCachedLessonMarkdownText(lessonId);
+      if (cachedMd !== null) {
+        setContent(cachedMd);
+        setError(null);
+      } else {
+        setError(
+          err instanceof Error ? err.message : 'Failed to load lesson content.'
+        );
+      }
     } finally {
       setIsLoading(false);
     }
@@ -112,12 +126,20 @@ export function LessonPreviewModal({
     }
 
     if (inlineMarkdown) {
+      cacheLessonMarkdownText(lessonId, inlineMarkdown);
       setContent(inlineMarkdown);
       setIsLoading(false);
       setError(null);
     } else {
-      setContent('');
-      void loadContent(lessonId);
+      const cachedMd = loadCachedLessonMarkdownText(lessonId);
+      if (cachedMd !== null) {
+        setContent(cachedMd);
+        setIsLoading(false);
+        setError(null);
+      } else {
+        setContent('');
+        void loadContent(lessonId);
+      }
     }
 
     return () => {

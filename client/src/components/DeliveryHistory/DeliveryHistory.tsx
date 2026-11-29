@@ -1,5 +1,6 @@
 import { History } from 'lucide-react';
 import type { DeliveryLog, DeliveryMode } from '../../types/course';
+import { formatEthiopianDateTime } from '../../utils/schedule';
 
 interface DeliveryHistoryProps {
   logs: DeliveryLog[];
@@ -50,7 +51,7 @@ export function DeliveryHistory({ logs }: DeliveryHistoryProps) {
             {logs.map((entry) => (
               <tr key={entry.id}>
                 <td className="mono" style={{ whiteSpace: 'nowrap', fontSize: '13px', color: 'var(--text-2)' }}>
-                  {new Date(entry.attempted_at).toLocaleString()}
+                  {formatEthiopianDateTime(entry.attempted_at)}
                 </td>
                 <td className="tabular" style={{ fontWeight: 600 }}>
                   D{entry.study_day}

@@ -1,3 +1,46 @@
+const ETHIOPIC_MONTHS = [
+  'Meskerem',
+  'Tikimt',
+  'Hidar',
+  'Tahsas',
+  'Tir',
+  'Yekatit',
+  'Megabit',
+  'Miazia',
+  'Ginbot',
+  'Sene',
+  'Hamle',
+  'Nehase',
+  'Pagume',
+];
+
+function gregorianYmdToEthiopic(
+  year: number,
+  month: number,
+  day: number
+): { year: number; month: number; day: number } {
+  const a = Math.floor((14 - month) / 12);
+  const y = year + 4800 - a;
+  const m = month + 12 * a - 3;
+  const jdn =
+    day +
+    Math.floor((153 * m + 2) / 5) +
+    365 * y +
+    Math.floor(y / 4) -
+    Math.floor(y / 100) +
+    Math.floor(y / 400) -
+    32045;
+  const r = (jdn - 1723856) % 1461;
+  const n = (r % 365) + 365 * Math.floor(r / 1460);
+  const ethYear =
+    4 * Math.floor((jdn - 1723856) / 1461) +
+    Math.floor(r / 365) -
+    Math.floor(r / 1460);
+  const ethMonth = Math.floor(n / 30) + 1;
+  const ethDay = (n % 30) + 1;
+  return { year: ethYear, month: ethMonth, day: ethDay };
+}
+
 export function extractLocalDateInput(
   iso: string | null | undefined,
   timeZone: string,
@@ -57,22 +100,82 @@ export function extractLocalTimeInput(
   return fallbackTime;
 }
 
+export function formatEthiopianDateTime(
+  iso: string | null | undefined,
+  timeZone?: string,
+  options?: { includeWeekday?: boolean; includeTime?: boolean }
+): string {
+  if (!iso || !Number.isFinite(Date.parse(iso))) return 'Not scheduled';
+  const date = new Date(iso);
+  const includeWeekday = options?.includeWeekday ?? false;
+  const includeTime = options?.includeTime ?? true;
+
+  try {
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      calendar: 'ethiopic',
+      ...(includeWeekday ? { weekday: 'short' } : {}),
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      ...(includeTime ? { hour: '2-digit', minute: '2-digit' } : {}),
+      ...(timeZone ? { timeZone } : {}),
+    });
+    const parts = fmt.formatToParts(date);
+    const map: Record<string, string> = {};
+    for (const p of parts) {
+      if (p.type !== 'literal' && p.type !== 'era') {
+        map[p.type] = p.value;
+      }
+    }
+
+    const ethYearNum = Number(map.year);
+    const gregYearNum = date.getUTCFullYear();
+    if (map.month && map.day && map.year && Math.abs(ethYearNum - gregYearNum) >= 7) {
+      const dateStr = `${includeWeekday && map.weekday ? `${map.weekday}, ` : ''}${map.month} ${map.day}, ${map.year}`;
+      if (!includeTime) return dateStr;
+      const timeStr = `${map.hour || '00'}:${map.minute || '00'}${map.dayPeriod ? ` ${map.dayPeriod}` : ''}`;
+      return `${dateStr} · ${timeStr}`;
+    }
+  } catch {
+    // Fallback to astronomical converter below
+  }
+
+  const localYmd = extractLocalDateInput(iso, timeZone || 'UTC');
+  const [gy, gm, gd] = localYmd.split('-').map(Number);
+  const eth = gregorianYmdToEthiopic(gy, gm, gd);
+  const monthName = ETHIOPIC_MONTHS[eth.month - 1] || String(eth.month);
+  const weekday = includeWeekday
+    ? `${new Intl.DateTimeFormat('en-US', {
+        weekday: 'short',
+        ...(timeZone ? { timeZone } : {}),
+      }).format(date)}, `
+    : '';
+  const dateStr = `${weekday}${monthName} ${eth.day}, ${eth.year}`;
+  if (!includeTime) return dateStr;
+  const timeStr = new Intl.DateTimeFormat('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(timeZone ? { timeZone } : {}),
+  }).format(date);
+  return `${dateStr} · ${timeStr}`;
+}
+
+export function formatEthiopianYmd(ymd: string | null | undefined): string {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd.trim())) return '';
+  const [y, m, d] = ymd.trim().split('-').map(Number);
+  const eth = gregorianYmdToEthiopic(y, m, d);
+  const monthName = ETHIOPIC_MONTHS[eth.month - 1] || String(eth.month);
+  return `${monthName} ${eth.day}, ${eth.year}`;
+}
+
 export function formatDateTimeInZone(
   iso: string | null | undefined,
   timeZone: string
 ): string {
-  if (!iso) return 'Not scheduled';
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone,
-    }).format(new Date(iso));
-  } catch {
-    return new Date(iso).toLocaleString();
-  }
+  return formatEthiopianDateTime(iso, timeZone, {
+    includeWeekday: true,
+    includeTime: true,
+  });
 }
 
 export function formatCountdown(
