@@ -268,6 +268,8 @@ export async function buildCourseLessonPlan(
     prompt,
     responseMimeType: 'application/json',
     temperature: 0.25,
+    maxOutputTokens: 16384,
+    autoContinueOnMaxTokens: true,
     timeoutMs: 120000,
   });
 
@@ -344,10 +346,123 @@ export async function buildCourseLessonPlan(
     (a, b) => a.study_day - b.study_day || a.topic.sort_order - b.topic.sort_order
   );
 
+  // Ensure every single study day (1..total_days) is covered cleanly, even when
+  // generating long multi-week schedules (e.g. 14+ days) so late days never lose
+  // their syllabus mapping or outline sections.
+  const coveredDays = new Set(orderedEntries.map((e) => e.study_day));
+  const missingDays: number[] = [];
+  for (let d = 1; d <= course.total_days; d += 1) {
+    if (!coveredDays.has(d)) {
+      missingDays.push(d);
+    }
+  }
+
+  if (missingDays.length > 0 && missingDays.length < course.total_days) {
+    const missingPrompt = [
+      `Course Name: ${course.name}`,
+      `Total Study Days: ${course.total_days}`,
+      `Missing Study Days That MUST Be Planned: ${missingDays.join(', ')}`,
+      `Available Page Numbers: ${material.includedPages.join(', ')}`,
+      'Configured Topics:',
+      topicListDesc,
+      '',
+      'Already Planned Days (do not repeat these days):',
+      orderedEntries
+        .map(
+          (e) =>
+            `- Day ${e.study_day} (${e.topic.topic_slug}): pages [${Array.from(e.source_pages).sort((a, b) => a - b).join(', ')}] ${e.titles.join(' & ')}`
+        )
+        .join('\n'),
+      '',
+      'Return strictly valid JSON {"lessons": [...]} covering ONLY the missing study days above from the remaining material below:',
+      material.slicedMarkdown.slice(-140000),
+    ].join('\n');
+
+    try {
+      const fillRaw = await generateWithGemini({
+        task: 'generation',
+        systemInstruction,
+        prompt: missingPrompt,
+        responseMimeType: 'application/json',
+        temperature: 0.25,
+        maxOutputTokens: 12288,
+        autoContinueOnMaxTokens: true,
+        timeoutMs: 120000,
+      });
+      const fillParsed = extractJsonFromModelText<{ lessons?: RawPlanLesson[] }>(fillRaw);
+      const fillItems = Array.isArray(fillParsed.lessons) ? fillParsed.lessons : [];
+      for (const item of fillItems) {
+        const studyDay = Math.min(
+          course.total_days,
+          Math.max(1, Math.round(Number(item.study_day) || 1))
+        );
+        if (coveredDays.has(studyDay)) continue;
+        const topic =
+          topicBySlug.get((item.topic_slug || '').trim().toLowerCase()) ||
+          fallbackTopic;
+        const key = `${studyDay}::${topic.id}`;
+        const cleanPages = (Array.isArray(item.source_pages) ? item.source_pages : [])
+          .map((p) => Number(p))
+          .filter((p) => Number.isInteger(p) && validPageSet.has(p));
+
+        if (!mergedMap.has(key)) {
+          mergedMap.set(key, {
+            topic,
+            study_day: studyDay,
+            titles: [],
+            source_pages: new Set<number>(),
+            outline_sections: [],
+            learning_objectives: [],
+            prerequisite_summary: [],
+          });
+        }
+        const bucket = mergedMap.get(key)!;
+        if (item.title?.trim()) bucket.titles.push(item.title.trim());
+        for (const p of cleanPages) bucket.source_pages.add(p);
+        if (Array.isArray(item.outline_sections)) {
+          for (const sec of item.outline_sections) {
+            if (typeof sec === 'string' && sec.trim()) {
+              bucket.outline_sections.push(sec.trim());
+            }
+          }
+        }
+        if (item.learning_objectives?.trim()) {
+          bucket.learning_objectives.push(item.learning_objectives.trim());
+        }
+        if (item.prerequisite_summary?.trim()) {
+          bucket.prerequisite_summary.push(item.prerequisite_summary.trim());
+        }
+      }
+    } catch {
+      // Deterministic page/heading fallback below guarantees complete coverage
+    }
+  }
+
+  for (let d = 1; d <= course.total_days; d += 1) {
+    const hasDay = Array.from(mergedMap.values()).some((e) => e.study_day === d);
+    if (!hasDay) {
+      const topic = course.topics[Math.min(course.topics.length - 1, Math.floor(((d - 1) / course.total_days) * course.topics.length))];
+      const key = `${d}::${topic.id}`;
+      mergedMap.set(key, {
+        topic,
+        study_day: d,
+        titles: [],
+        source_pages: new Set<number>(),
+        outline_sections: [],
+        learning_objectives: [],
+        prerequisite_summary: [],
+      });
+    }
+  }
+
+  const finalOrderedEntries = Array.from(mergedMap.values()).sort(
+    (a, b) => a.study_day - b.study_day || a.topic.sort_order - b.topic.sort_order
+  );
+
   const topicDayCounters = new Map<string, number>();
   const usedFilenames = new Set<string>();
 
-  return orderedEntries.map((entry) => {
+  return finalOrderedEntries.map((entry) => {
     const nextTopicDay = (topicDayCounters.get(entry.topic.id) || 0) + 1;
     topicDayCounters.set(entry.topic.id, nextTopicDay);
 
@@ -361,14 +476,38 @@ export async function buildCourseLessonPlan(
 
     let pages = Array.from(entry.source_pages).sort((a, b) => a - b);
     if (pages.length === 0) {
-      const idx = Math.min(
-        material.includedPages.length - 1,
-        Math.floor(
-          ((entry.study_day - 1) / Math.max(1, course.total_days)) *
-            material.includedPages.length
-        )
+      const totalPagesCount = material.includedPages.length;
+      const startIdx = Math.floor(
+        ((entry.study_day - 1) / Math.max(1, course.total_days)) * totalPagesCount
       );
-      pages = [material.includedPages[idx]];
+      const endIdx = Math.max(
+        startIdx,
+        Math.ceil(
+          (entry.study_day / Math.max(1, course.total_days)) * totalPagesCount
+        ) - 1
+      );
+      pages = material.includedPages.slice(
+        Math.max(0, startIdx),
+        Math.min(totalPagesCount, endIdx + 1)
+      );
+      if (pages.length === 0 && totalPagesCount > 0) {
+        pages = [material.includedPages[Math.min(totalPagesCount - 1, startIdx)]];
+      }
+    }
+
+    let outlineSections = Array.from(new Set(entry.outline_sections));
+    if (outlineSections.length === 0) {
+      const derivedHeadings: string[] = [];
+      for (const p of pages) {
+        const pageBody = material.pageMap.get(p) || '';
+        for (const line of pageBody.split('\n')) {
+          const headingMatch = line.match(/^\s*#{1,3}\s+(.+)$/);
+          if (headingMatch && headingMatch[1].trim()) {
+            derivedHeadings.push(headingMatch[1].trim());
+          }
+        }
+      }
+      outlineSections = Array.from(new Set(derivedHeadings)).slice(0, 8);
     }
 
     return {
@@ -378,7 +517,7 @@ export async function buildCourseLessonPlan(
       filename,
       title: entry.titles.join(' & ') || `${entry.topic.course_topic_name} — Day ${dayNumber}`,
       source_pages: pages,
-      outline_sections: Array.from(new Set(entry.outline_sections)),
+      outline_sections: outlineSections,
       learning_objectives: entry.learning_objectives.join(' '),
       prerequisite_summary: entry.prerequisite_summary.join(' '),
     };
@@ -390,6 +529,113 @@ export function enforceNoImagesMarkdown(markdown: string): string {
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+const MANDATORY_SECTIONS: Array<{
+  num: number;
+  label: string;
+  patterns: RegExp[];
+}> = [
+  {
+    num: 1,
+    label: '1. Concept Introduction',
+    patterns: [/\b1[\.)]\s+concept\s+introduction/i, /concept\s+introduction/i],
+  },
+  {
+    num: 2,
+    label: '2. Simple Explanation (Beginner Level)',
+    patterns: [/\b2[\.)]\s+simple\s+explanation/i, /simple\s+explanation/i],
+  },
+  {
+    num: 3,
+    label: '3. Detailed Technical Explanation',
+    patterns: [/\b3[\.)]\s+detailed\s+technical\s+explanation/i, /detailed\s+technical\s+explanation/i],
+  },
+  {
+    num: 4,
+    label: '4. Why the Concept Exists and How It Works',
+    patterns: [/\b4[\.)]\s+why\s+the\s+concept\s+exists/i, /why\s+the\s+concept\s+exists/i],
+  },
+  {
+    num: 5,
+    label: '5. Practical Examples and Demonstrations',
+    patterns: [/\b5[\.)]\s+practical\s+examples/i, /practical\s+examples/i],
+  },
+  {
+    num: 6,
+    label: '6. Step-by-Step Breakdowns',
+    patterns: [/\b6[\.)]\s+step-by-step/i, /step-by-step\s+breakdowns?/i],
+  },
+  {
+    num: 7,
+    label: '7. Comparisons with Related Concepts',
+    patterns: [/\b7[\.)]\s+comparisons/i, /comparisons\s+with\s+related\s+concepts/i],
+  },
+  {
+    num: 8,
+    label: '8. Exam-Style Questions (Easy, Intermediate, and Advanced)',
+    patterns: [/\b8[\.)]\s+exam-style\s+questions/i, /exam-style\s+questions/i],
+  },
+  {
+    num: 9,
+    label: '9. Common Mistakes and Misconceptions',
+    patterns: [/\b9[\.)]\s+common\s+mistakes/i, /common\s+mistakes/i],
+  },
+  {
+    num: 10,
+    label: '10. Important Revision Points',
+    patterns: [/\b10[\.)]\s+important\s+revision\s+points/i, /important\s+revision\s+points/i],
+  },
+];
+
+export function inspectLessonCompleteness(markdown: string): {
+  isComplete: boolean;
+  missingSections: typeof MANDATORY_SECTIONS;
+  hasUnclosedCodeFence: boolean;
+  looksTruncatedTail: boolean;
+} {
+  const missingSections = MANDATORY_SECTIONS.filter(
+    (sec) => !sec.patterns.some((re) => re.test(markdown))
+  );
+
+  const fenceCount = (markdown.match(/```/g) || []).length;
+  const hasUnclosedCodeFence = fenceCount % 2 !== 0;
+
+  const trimmed = markdown.trim();
+  const lastLine = trimmed.split('\n').pop()?.trim() || '';
+  const endsWithHeadingOnly = /^#{1,6}\s+/.test(lastLine);
+  const endsMidClause = /[,:\\(\\[{`]$/.test(trimmed);
+  const looksTruncatedTail = endsWithHeadingOnly || endsMidClause;
+
+  return {
+    isComplete:
+      missingSections.length === 0 &&
+      !hasUnclosedCodeFence &&
+      !looksTruncatedTail,
+    missingSections,
+    hasUnclosedCodeFence,
+    looksTruncatedTail,
+  };
+}
+
+function mergeLessonSections(existing: string, addition: string): string {
+  const cleanAdd = addition.trim();
+  if (!cleanAdd) return existing;
+  const base = existing.trimEnd();
+  if (!base) return cleanAdd;
+
+  const baseFenceOdd = (base.match(/```/g) || []).length % 2 !== 0;
+  const addFenceOdd = (cleanAdd.match(/```/g) || []).length % 2 !== 0;
+  if (baseFenceOdd) {
+    if (!addFenceOdd && /^#{1,6}\s/m.test(cleanAdd.split('\n')[0] || '')) {
+      // Model restarted at a heading instead of closing the cut-off code fence first
+      return `${base}\n\`\`\`\n\n${cleanAdd}`;
+    }
+    if (!cleanAdd.startsWith('```')) {
+      return `${base}\n${cleanAdd}`;
+    }
+  }
+  return `${base}\n\n${cleanAdd}`;
 }
 
 export async function generateSingleLessonMarkdown(
@@ -405,8 +651,26 @@ export async function generateSingleLessonMarkdown(
       pageChunks.push(`<!-- page ${p} -->\n${content}`);
     }
   }
-  const authoritativeExcerpt =
-    pageChunks.length > 0 ? pageChunks.join('\n\n') : material.slicedMarkdown;
+
+  let authoritativeExcerpt: string;
+  if (pageChunks.length > 0) {
+    authoritativeExcerpt = pageChunks.join('\n\n');
+  } else {
+    // Proportional slice window around the lesson's day so later lessons never
+    // accidentally drop their local outline pages or blow past model token limits
+    const totalLen = material.slicedMarkdown.length;
+    const windowSize = Math.min(totalLen, 60000);
+    const centerRatio = (lesson.study_day - 0.5) / Math.max(1, course.total_days);
+    const startOffset = Math.max(
+      0,
+      Math.min(totalLen - windowSize, Math.floor(centerRatio * totalLen - windowSize / 2))
+    );
+    authoritativeExcerpt = material.slicedMarkdown.slice(
+      startOffset,
+      startOffset + windowSize
+    );
+  }
+  const boundedExcerpt = authoritativeExcerpt.slice(0, 90000);
 
   const priorSummary = priorLessons
     .filter((l) => l.study_day < lesson.study_day)
@@ -459,7 +723,7 @@ export async function generateSingleLessonMarkdown(
     priorSummary ? `Already Covered in Earlier Study Days:\n${priorSummary}` : '',
     '',
     'Authoritative Course Material Excerpt:',
-    authoritativeExcerpt.slice(0, 180000),
+    boundedExcerpt,
   ]
     .filter(Boolean)
     .join('\n');
@@ -470,12 +734,71 @@ export async function generateSingleLessonMarkdown(
     prompt,
     responseMimeType: 'text/plain',
     temperature: 0.35,
+    maxOutputTokens: 16384,
+    autoContinueOnMaxTokens: true,
     timeoutMs: 120000,
   });
 
-  const cleanMarkdown = enforceNoImagesMarkdown(rawMarkdown);
+  let cleanMarkdown = enforceNoImagesMarkdown(rawMarkdown);
   if (!cleanMarkdown) {
     throw new Error(`Generated Markdown for ${lesson.filename} was empty.`);
+  }
+
+  // Verify structure and completeness; automatically continue/repair if any section
+  // (1..10) was omitted or output was cut off before finishing in the exact same style.
+  for (let repairAttempt = 0; repairAttempt < 2; repairAttempt += 1) {
+    const check = inspectLessonCompleteness(cleanMarkdown);
+    if (check.isComplete) break;
+
+    const missingList = check.missingSections.map((s) => s.label);
+    const completionPrompt = [
+      `Course: ${course.name}`,
+      `Topic: ${lesson.course_topic_name}`,
+      `Study Day: ${lesson.study_day} of ${course.total_days}`,
+      `Lesson Title: ${lesson.title}`,
+      `Outline Sections Covered: ${lesson.outline_sections.join('; ') || 'See excerpt below'}`,
+      '',
+      'The lesson Markdown below is incomplete or missing required sections from the 10-section structure.',
+      check.hasUnclosedCodeFence
+        ? '- CRITICAL: Close the open fenced code block (```) before continuing.'
+        : '',
+      check.looksTruncatedTail
+        ? '- Finish the cut-off text seamlessly from where it stopped.'
+        : '',
+      missingList.length > 0
+        ? `- Write ALL missing mandatory sections in full technical depth matching the same style and outline:\n  ${missingList.join('\n  ')}`
+        : '- Ensure the final section (10. Important Revision Points) ends completely and cleanly.',
+      '- Do NOT repeat sections that are already written cleanly above. Output ONLY the Markdown continuation / missing sections.',
+      '',
+      'Authoritative Course Material Excerpt:',
+      boundedExcerpt.slice(0, 45000),
+      '',
+      'Current Generated Lesson Tail:',
+      cleanMarkdown.slice(-18000),
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const continuationRaw = await generateWithGemini({
+      task: 'generation',
+      systemInstruction,
+      prompt: completionPrompt,
+      responseMimeType: 'text/plain',
+      temperature: 0.3,
+      maxOutputTokens: 8192,
+      autoContinueOnMaxTokens: true,
+      timeoutMs: 120000,
+    });
+
+    const continuationClean = enforceNoImagesMarkdown(continuationRaw);
+    if (!continuationClean) break;
+    cleanMarkdown = enforceNoImagesMarkdown(
+      mergeLessonSections(cleanMarkdown, continuationClean)
+    );
+  }
+
+  if ((cleanMarkdown.match(/```/g) || []).length % 2 !== 0) {
+    cleanMarkdown = `${cleanMarkdown.trimEnd()}\n\`\`\``;
   }
 
   return `${cleanMarkdown}\n`;
@@ -598,7 +921,7 @@ export async function generateAndStartCourse(
     let completedCount = totalCount - pending.length;
 
     const queue = [...pending];
-    const workerCount = Math.min(4, Math.max(1, queue.length));
+    const workerCount = Math.min(2, Math.max(1, queue.length));
     const storage = getStorage();
 
     async function runWorker(): Promise<void> {

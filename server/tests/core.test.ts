@@ -3,13 +3,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { enforceNoImagesMarkdown } from '../src/ai/lessonGenerator.js';
+import { setGeminiExecutorForTest } from '../src/ai/geminiClient.js';
+import {
+  buildCourseLessonPlan,
+  enforceNoImagesMarkdown,
+  generateSingleLessonMarkdown,
+  inspectLessonCompleteness,
+} from '../src/ai/lessonGenerator.js';
+import { env } from '../src/config/env.js';
 import { setDbExecutorForTest } from '../src/db/connection.js';
 import {
   createCourse,
+  getCourseById,
   replaceCourseTopics,
   slugifyTopic,
 } from '../src/db/courseRepo.js';
+import { addGeminiKey } from '../src/db/geminiKeyRepo.js';
 import {
   claimLessonForDelivery,
   insertPlannedLessons,
@@ -357,5 +366,326 @@ test('extract.py integration inspects and extracts a selected PDF page range unc
     assert.doesNotMatch(extracted.markdown, /Page Three End/);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('inspectLessonCompleteness detects missing later sections and unclosed code fences', () => {
+  const truncated = [
+    '# CSS Grid Basics',
+    '',
+    '## 1. Concept Introduction',
+    'Intro text.',
+    '## 2. Simple Explanation (Beginner Level)',
+    'Simple text.',
+    '## 3. Detailed Technical Explanation',
+    'Deep explanation.',
+    '## 4. Why the Concept Exists and How It Works',
+    '```',
+    'A -> B',
+    '```',
+    '## 5. Practical Examples and Demonstrations',
+    '```css',
+    '.grid { display: grid;',
+  ].join('\n');
+
+  const partialCheck = inspectLessonCompleteness(truncated);
+  assert.equal(partialCheck.isComplete, false);
+  assert.equal(partialCheck.hasUnclosedCodeFence, true);
+  assert.ok(partialCheck.missingSections.some((s) => s.num === 6));
+  assert.ok(partialCheck.missingSections.some((s) => s.num === 10));
+
+  const complete = [
+    '# CSS Grid Basics',
+    '## 1. Concept Introduction',
+    'Intro.',
+    '## 2. Simple Explanation (Beginner Level)',
+    'Simple.',
+    '## 3. Detailed Technical Explanation',
+    'Detailed.',
+    '## 4. Why the Concept Exists and How It Works',
+    'Why and how.',
+    '## 5. Practical Examples and Demonstrations',
+    '```css',
+    '.grid { display: grid; }',
+    '```',
+    '## 6. Step-by-Step Breakdowns',
+    'Breakdown.',
+    '## 7. Comparisons with Related Concepts',
+    'Comparisons.',
+    '## 8. Exam-Style Questions (Easy, Intermediate, and Advanced)',
+    'Questions.',
+    '## 9. Common Mistakes and Misconceptions',
+    'Mistakes.',
+    '## 10. Important Revision Points',
+    '- Point 1.',
+  ].join('\n');
+
+  const fullCheck = inspectLessonCompleteness(complete);
+  assert.equal(fullCheck.isComplete, true);
+  assert.equal(fullCheck.hasUnclosedCodeFence, false);
+  assert.equal(fullCheck.missingSections.length, 0);
+});
+
+test('buildCourseLessonPlan fills missing late days (8-14) with source pages and outline headings', async () => {
+  const db = new InMemoryPgExecutor();
+  const prevSecret = env.geminiKeyEncryptionSecret;
+  env.geminiKeyEncryptionSecret = 'test-encryption-secret-32-chars-minimum';
+  setDbExecutorForTest(db);
+
+  try {
+    await addGeminiKey({
+      apiKey: 'AIzaSyPlanCompletenessTestKey1111111',
+      label: 'Plan Test',
+    });
+
+    const created = await createCourse(
+      {
+        name: '14 Day Long Course',
+        source_type: 'md',
+        original_filename: 'long-course.md',
+        source_public_id: 'course-delivery/courses/test/long.md',
+        source_url: 'https://res.cloudinary.com/test/raw/authenticated/long.md',
+        total_pages: 28,
+        start_page: 1,
+        end_page: 28,
+        total_days: 14,
+        daily_send_time: '09:00',
+        timezone: 'UTC',
+        telegram_chat_id: '-1001234567890',
+        telegram_group_name: 'Long Course Group',
+      },
+      db
+    );
+
+    const topics = await replaceCourseTopics(
+      created.id,
+      [
+        {
+          course_topic_name: 'Foundations',
+          topic_slug: 'foundations',
+          telegram_topic_name: 'Foundations',
+          message_thread_id: 101,
+        },
+        {
+          course_topic_name: 'Advanced',
+          topic_slug: 'advanced',
+          telegram_topic_name: 'Advanced',
+          message_thread_id: 102,
+        },
+      ],
+      db
+    );
+
+    const course = await getCourseById(created.id, db);
+    assert.ok(course);
+
+    const pageMap = new Map<number, string>();
+    const includedPages: number[] = [];
+    const mdParts: string[] = [];
+    for (let p = 1; p <= 28; p++) {
+      includedPages.push(p);
+      const pageText = `## Page ${p} Heading\nDetailed material for page ${p}.`;
+      pageMap.set(p, pageText);
+      mdParts.push(`<!-- page ${p} -->\n${pageText}`);
+    }
+
+    let plannerCalls = 0;
+    setGeminiExecutorForTest(async () => {
+      plannerCalls++;
+      if (plannerCalls === 1) {
+        return JSON.stringify({
+          lessons: Array.from({ length: 7 }, (_, i) => ({
+            study_day: i + 1,
+            topic_slug: 'foundations',
+            title: `Foundations Day ${i + 1}`,
+            source_pages: [i * 2 + 1, i * 2 + 2],
+            outline_sections: [`Page ${i * 2 + 1} Heading`],
+            learning_objectives: `Learn day ${i + 1}`,
+            prerequisite_summary: '',
+          })),
+        });
+      }
+      return JSON.stringify({
+        lessons: [8, 9, 10, 11].map((day) => ({
+          study_day: day,
+          topic_slug: 'advanced',
+          title: `Advanced Day ${day}`,
+          source_pages: [day * 2 - 1, day * 2],
+          outline_sections: [`Page ${day * 2 - 1} Heading`],
+          learning_objectives: `Learn day ${day}`,
+          prerequisite_summary: `Day ${day - 1}`,
+        })),
+      });
+    });
+
+    const plan = await buildCourseLessonPlan(course, {
+      slicedMarkdown: mdParts.join('\n\n'),
+      pageMap,
+      includedPages,
+    });
+
+    assert.equal(plannerCalls, 2);
+    assert.equal(plan.length, 14);
+    assert.deepEqual(
+      plan.map((item) => item.study_day),
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    );
+    for (const item of plan) {
+      assert.ok(item.source_pages.length > 0, `day ${item.study_day} should have pages`);
+      assert.ok(
+        item.outline_sections.length > 0,
+        `day ${item.study_day} should have outline_sections`
+      );
+      assert.ok(
+        item.topic_id === topics[0].id || item.topic_id === topics[1].id,
+        `day ${item.study_day} should map to a valid topic`
+      );
+    }
+  } finally {
+    setGeminiExecutorForTest(null);
+    setDbExecutorForTest(null);
+    env.geminiKeyEncryptionSecret = prevSecret;
+  }
+});
+
+test('generateSingleLessonMarkdown automatically repairs and completes cut-off later sections', async () => {
+  const db = new InMemoryPgExecutor();
+  const prevSecret = env.geminiKeyEncryptionSecret;
+  env.geminiKeyEncryptionSecret = 'test-encryption-secret-32-chars-minimum';
+  setDbExecutorForTest(db);
+
+  try {
+    await addGeminiKey({
+      apiKey: 'AIzaSyLessonRepairTestKey2222222222',
+      label: 'Lesson Repair Test',
+    });
+
+    const created = await createCourse(
+      {
+        name: 'System Design',
+        source_type: 'md',
+        original_filename: 'sys.md',
+        source_public_id: 'course-delivery/courses/test/sys.md',
+        source_url: 'https://res.cloudinary.com/test/raw/authenticated/sys.md',
+        total_pages: 28,
+        start_page: 1,
+        end_page: 28,
+        total_days: 14,
+        daily_send_time: '09:00',
+        timezone: 'UTC',
+        telegram_chat_id: '-1001234567890',
+        telegram_group_name: 'Sys Group',
+      },
+      db
+    );
+
+    const topics = await replaceCourseTopics(
+      created.id,
+      [
+        {
+          course_topic_name: 'Core',
+          topic_slug: 'core',
+          telegram_topic_name: 'Core',
+          message_thread_id: 201,
+        },
+      ],
+      db
+    );
+
+    await insertPlannedLessons(
+      created.id,
+      [
+        {
+          topic_id: topics[0].id,
+          study_day: 12,
+          topic_day_number: 12,
+          filename: 'core12.md',
+          title: 'Day 12: Replication & Sharding',
+          source_pages: [23, 24],
+          outline_sections: ['Leader-Follower Replication', 'Consistent Hashing'],
+          learning_objectives: 'Master replication and sharding',
+          prerequisite_summary: 'Storage engines',
+        },
+      ],
+      true,
+      db
+    );
+
+    const course = await getCourseById(created.id, db);
+    const lessons = await listLessonsByCourse(created.id, db);
+    assert.ok(course);
+    assert.equal(lessons.length, 1);
+
+    const pageMap = new Map<number, string>([
+      [23, '## Leader-Follower Replication\nWrite-ahead logs stream changes to replicas.'],
+      [24, '## Consistent Hashing\nRing partitioning reduces key movement on node changes.'],
+    ]);
+
+    let genCalls = 0;
+    setGeminiExecutorForTest(async ({ options }) => {
+      genCalls++;
+      if (genCalls === 1) {
+        return [
+          '# Day 12: Replication & Sharding',
+          '',
+          '## 1. Concept Introduction',
+          'Replication keeps copies of data across nodes.',
+          '## 2. Simple Explanation (Beginner Level)',
+          'Think of keeping backup notebooks so work continues if one is lost.',
+          '## 3. Detailed Technical Explanation',
+          'Leader-follower replication ships WAL entries asynchronously or synchronously.',
+          '## 4. Why the Concept Exists and How It Works',
+          '```text',
+          'Client -> Leader -> Follower A',
+          '```',
+          '## 5. Practical Examples and Demonstrations',
+          'Example: 3-node PostgreSQL streaming cluster.',
+          '## 6. Step-by-Step Breakdowns',
+          '```ts',
+          'function hashRing(key: string) {',
+        ].join('\n');
+      }
+
+      assert.match(options.prompt, /7\. Comparisons with Related Concepts/);
+      assert.match(options.prompt, /10\. Important Revision Points/);
+      return [
+        '  return key.length % 360;',
+        '}',
+        '```',
+        'Notice how hashing maps keys deterministically.',
+        '## 7. Comparisons with Related Concepts',
+        'Consistent hashing minimizes key movement compared to modulo-N sharding.',
+        '## 8. Exam-Style Questions (Easy, Intermediate, and Advanced)',
+        '1. Design a 3-replica quorum with N=3, W=2, R=2.',
+        '## 9. Common Mistakes and Misconceptions',
+        'Reading from lagging followers right after a write causes stale reads.',
+        '## 10. Important Revision Points',
+        '- Read-your-writes consistency requires pinning to leader after mutations.',
+      ].join('\n');
+    });
+
+    const markdown = await generateSingleLessonMarkdown(
+      course,
+      lessons[0],
+      {
+        slicedMarkdown: '<!-- page 23 -->\n...\n<!-- page 24 -->\n...',
+        pageMap,
+        includedPages: [23, 24],
+      },
+      []
+    );
+
+    assert.equal(genCalls, 2);
+    const check = inspectLessonCompleteness(markdown);
+    assert.equal(check.isComplete, true);
+    assert.equal(check.hasUnclosedCodeFence, false);
+    assert.equal(check.missingSections.length, 0);
+    assert.match(markdown, /## 1\. Concept Introduction/);
+    assert.match(markdown, /## 10\. Important Revision Points/);
+    assert.match(markdown, /return key\.length % 360;/);
+  } finally {
+    setGeminiExecutorForTest(null);
+    setDbExecutorForTest(null);
+    env.geminiKeyEncryptionSecret = prevSecret;
   }
 });

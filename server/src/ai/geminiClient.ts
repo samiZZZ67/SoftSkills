@@ -123,6 +123,7 @@ export interface GenerateTextOptions {
   maxTransientRounds?: number;
   maxTransientKeysPerProvider?: number;
   maxOutputTokens?: number;
+  autoContinueOnMaxTokens?: boolean;
   disableThinking?: boolean;
   task?: AiTaskKind;
 }
@@ -149,40 +150,82 @@ function getGeminiClient(apiKey: string): GoogleGenAI {
   return client;
 }
 
+function mergeChunkWithoutOverlap(existing: string, addition: string): string {
+  const cleanAdd = addition.replace(/^\n+/, '');
+  if (!cleanAdd) return existing;
+  if (!existing) return cleanAdd;
+  const tail = existing.slice(-160);
+  const maxOverlap = Math.min(tail.length, cleanAdd.length);
+  for (let len = maxOverlap; len >= 16; len -= 1) {
+    if (tail.endsWith(cleanAdd.slice(0, len))) {
+      return `${existing}${cleanAdd.slice(len)}`;
+    }
+  }
+  const needsGap = !existing.endsWith('\n') && !cleanAdd.startsWith('\n');
+  return needsGap ? `${existing}\n${cleanAdd}` : `${existing}${cleanAdd}`;
+}
+
+const CONTINUE_PROMPT =
+  'Continue seamlessly from the exact character or line where your previous response stopped. Do NOT repeat earlier sections, close any unclosed code fences if needed, and complete all remaining required sections cleanly.';
+
 const defaultGeminiExecutor: KeyExecutorFn = async ({
   apiKey,
   model,
   options,
 }) => {
   const client = getGeminiClient(apiKey);
-  const config: GenerateContentConfig = {
+  const baseConfig: GenerateContentConfig = {
     systemInstruction: options.systemInstruction,
     temperature: options.temperature ?? 0.35,
     responseMimeType: options.responseMimeType ?? 'text/plain',
     abortSignal: AbortSignal.timeout(options.timeoutMs ?? 120000),
   };
   if (options.maxOutputTokens) {
-    config.maxOutputTokens = options.maxOutputTokens;
+    baseConfig.maxOutputTokens = options.maxOutputTokens;
   }
   if (options.disableThinking) {
     if (/^gemini-2\.5-flash/i.test(model)) {
-      config.thinkingConfig = { thinkingBudget: 0 };
+      baseConfig.thinkingConfig = { thinkingBudget: 0 };
     } else if (/^gemini-2\.5-pro/i.test(model)) {
-      config.thinkingConfig = { thinkingBudget: 128 };
+      baseConfig.thinkingConfig = { thinkingBudget: 128 };
     }
   }
 
-  const response = await client.models.generateContent({
+  const firstResponse = await client.models.generateContent({
     model,
     contents: options.prompt,
-    config,
+    config: baseConfig,
   });
 
-  const text = (response.text || '').trim();
-  if (!text) {
+  let accumulated = (firstResponse.text || '').trim();
+  if (!accumulated) {
     throw new GeminiApiError('Gemini returned an empty response.', true);
   }
-  return text;
+
+  let finishReason = firstResponse.candidates?.[0]?.finishReason;
+  const maxContinuations = options.autoContinueOnMaxTokens ? 2 : 0;
+
+  for (let round = 0; round < maxContinuations && finishReason === 'MAX_TOKENS'; round += 1) {
+    const contResponse = await client.models.generateContent({
+      model,
+      contents: [
+        { role: 'user', parts: [{ text: options.prompt }] },
+        { role: 'model', parts: [{ text: accumulated }] },
+        { role: 'user', parts: [{ text: CONTINUE_PROMPT }] },
+      ],
+      config: {
+        ...baseConfig,
+        abortSignal: AbortSignal.timeout(options.timeoutMs ?? 120000),
+      },
+    });
+
+    const nextText = (contResponse.text || '').trim();
+    if (!nextText) break;
+    accumulated = mergeChunkWithoutOverlap(accumulated, nextText);
+    finishReason = contResponse.candidates?.[0]?.finishReason;
+  }
+
+  return accumulated;
 };
 
 const defaultGroqExecutor: KeyExecutorFn = async ({
@@ -190,51 +233,85 @@ const defaultGroqExecutor: KeyExecutorFn = async ({
   model,
   options,
 }) => {
-  const body: Record<string, unknown> = {
-    model,
-    temperature: options.temperature ?? 0.35,
-    messages: [
-      { role: 'system', content: options.systemInstruction },
-      { role: 'user', content: options.prompt },
-    ],
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: options.systemInstruction },
+    { role: 'user', content: options.prompt },
+  ];
+
+  const callGroqOnce = async (
+    turnMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
+  ): Promise<{ content: string; finishReason: string | null }> => {
+    const body: Record<string, unknown> = {
+      model,
+      temperature: options.temperature ?? 0.35,
+      messages: turnMessages,
+    };
+    if (options.maxOutputTokens) {
+      // Keep single-turn Groq requests safely within model max_tokens caps
+      body.max_tokens = Math.min(options.maxOutputTokens, 8192);
+    }
+    if (options.responseMimeType === 'application/json') {
+      body.response_format = { type: 'json_object' };
+    }
+
+    const response = await fetch(GROQ_CHAT_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 120000),
+    });
+
+    const rawText = await response.text();
+    if (!response.ok) {
+      throw new GeminiApiError(
+        `Groq HTTP ${response.status}: ${rawText || response.statusText}`,
+        response.status >= 500 || response.status === 429
+      );
+    }
+
+    let parsed: {
+      choices?: Array<{
+        finish_reason?: string | null;
+        message?: { content?: string | null };
+      }>;
+    };
+    try {
+      parsed = JSON.parse(rawText) as typeof parsed;
+    } catch {
+      throw new GeminiApiError('Groq returned a non-JSON response.', true);
+    }
+
+    const choice = parsed.choices?.[0];
+    return {
+      content: (choice?.message?.content || '').trim(),
+      finishReason: choice?.finish_reason ?? null,
+    };
   };
-  if (options.maxOutputTokens) {
-    body.max_tokens = options.maxOutputTokens;
-  }
-  if (options.responseMimeType === 'application/json') {
-    body.response_format = { type: 'json_object' };
-  }
 
-  const response = await fetch(GROQ_CHAT_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(options.timeoutMs ?? 120000),
-  });
-
-  const rawText = await response.text();
-  if (!response.ok) {
-    throw new GeminiApiError(
-      `Groq HTTP ${response.status}: ${rawText || response.statusText}`,
-      response.status >= 500 || response.status === 429
-    );
-  }
-
-  let parsed: { choices?: Array<{ message?: { content?: string | null } }> };
-  try {
-    parsed = JSON.parse(rawText) as typeof parsed;
-  } catch {
-    throw new GeminiApiError('Groq returned a non-JSON response.', true);
-  }
-
-  const text = (parsed.choices?.[0]?.message?.content || '').trim();
-  if (!text) {
+  const first = await callGroqOnce(messages);
+  let accumulated = first.content;
+  if (!accumulated) {
     throw new GeminiApiError('Groq returned an empty response.', true);
   }
-  return text;
+
+  let finishReason = first.finishReason;
+  const maxContinuations = options.autoContinueOnMaxTokens ? 2 : 0;
+
+  for (let round = 0; round < maxContinuations && finishReason === 'length'; round += 1) {
+    const next = await callGroqOnce([
+      ...messages,
+      { role: 'assistant', content: accumulated },
+      { role: 'user', content: CONTINUE_PROMPT },
+    ]);
+    if (!next.content) break;
+    accumulated = mergeChunkWithoutOverlap(accumulated, next.content);
+    finishReason = next.finishReason;
+  }
+
+  return accumulated;
 };
 
 let activeGeminiExecutor: KeyExecutorFn = defaultGeminiExecutor;
