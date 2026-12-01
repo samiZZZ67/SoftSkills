@@ -110,6 +110,13 @@ export class InMemoryStorageBackend implements StorageBackend {
     return `https://res.cloudinary.com/test/${resourceType}/authenticated/signed/${publicId}`;
   }
 
+  async deleteAsset(params: {
+    publicId: string;
+    resourceType?: CloudinaryResourceType;
+  }): Promise<void> {
+    this.files.delete(params.publicId);
+  }
+
   async deleteCourseFolder(courseId: string): Promise<void> {
     for (const key of Array.from(this.files.keys())) {
       if (key.includes(`/${courseId}/`)) {
@@ -250,6 +257,19 @@ export class InMemoryPgExecutor implements DbExecutor {
       return qr([] as T[], 1);
     }
 
+    if (
+      sql.startsWith(
+        'UPDATE courses SET pdf_reading_seconds = 0, pdf_last_read_at = NULL'
+      )
+    ) {
+      const existing = this.courses.get(String(params[1]));
+      if (!existing) return qr([] as T[], 0);
+      existing.pdf_reading_seconds = 0;
+      existing.pdf_last_read_at = null;
+      existing.updated_at = params[0];
+      return qr([] as T[], 1);
+    }
+
     if (sql.startsWith('UPDATE courses SET pdf_reading_seconds =')) {
       const existing = this.courses.get(String(params[2]));
       if (!existing) return qr([] as T[], 0);
@@ -360,11 +380,29 @@ export class InMemoryPgExecutor implements DbExecutor {
       return qr([] as T[], count);
     }
 
+    if (sql === 'DELETE FROM lessons WHERE id = $1') {
+      const targetId = String(params[0]);
+      const existed = this.lessons.delete(targetId);
+      if (existed) {
+        for (const g of this.logs) {
+          if (g.lesson_id === targetId) {
+            g.lesson_id = null;
+          }
+        }
+      }
+      return qr([] as T[], existed ? 1 : 0);
+    }
+
     if (sql === 'DELETE FROM lessons WHERE course_id = $1') {
       let count = 0;
       for (const [id, l] of this.lessons) {
         if (l.course_id === params[0]) {
           this.lessons.delete(id);
+          for (const g of this.logs) {
+            if (g.lesson_id === id) {
+              g.lesson_id = null;
+            }
+          }
           count += 1;
         }
       }
@@ -481,6 +519,35 @@ export class InMemoryPgExecutor implements DbExecutor {
       return qr([] as T[], 1);
     }
 
+    if (
+      sql.startsWith(
+        'UPDATE lessons SET read_progress = 0, reading_seconds = 0, last_read_at = NULL'
+      )
+    ) {
+      const nowIso = String(params[0]);
+      const target = String(params[1]);
+      if (sql.includes('WHERE id = $2')) {
+        const l = this.lessons.get(target);
+        if (!l) return qr([] as T[], 0);
+        l.read_progress = 0;
+        l.reading_seconds = 0;
+        l.last_read_at = null;
+        l.updated_at = nowIso;
+        return qr([] as T[], 1);
+      }
+      let count = 0;
+      for (const l of this.lessons.values()) {
+        if (l.course_id === target) {
+          l.read_progress = 0;
+          l.reading_seconds = 0;
+          l.last_read_at = null;
+          l.updated_at = nowIso;
+          count += 1;
+        }
+      }
+      return qr([] as T[], count);
+    }
+
     if (sql.startsWith('UPDATE lessons SET read_progress = CASE')) {
       const l = this.lessons.get(String(params[4]));
       if (!l) return qr([] as T[], 0);
@@ -578,6 +645,23 @@ export class InMemoryPgExecutor implements DbExecutor {
         attempted_at: params[10],
       });
       return qr([] as T[], 1);
+    }
+
+    if (sql === 'DELETE FROM delivery_logs WHERE id = $1 AND course_id = $2') {
+      const targetId = Number(params[0]);
+      const courseId = String(params[1]);
+      const before = this.logs.length;
+      this.logs = this.logs.filter(
+        (g) => !(Number(g.id) === targetId && String(g.course_id) === courseId)
+      );
+      return qr([] as T[], before - this.logs.length);
+    }
+
+    if (sql === 'DELETE FROM delivery_logs WHERE course_id = $1') {
+      const courseId = String(params[0]);
+      const before = this.logs.length;
+      this.logs = this.logs.filter((g) => String(g.course_id) !== courseId);
+      return qr([] as T[], before - this.logs.length);
     }
 
     if (sql.startsWith('SELECT * FROM delivery_logs WHERE course_id = $1')) {

@@ -1,5 +1,16 @@
 import { useState } from 'react';
-import { Award, CheckCircle2, Clock, Eye, FileText, ListChecks, ListOrdered } from 'lucide-react';
+import {
+  Award,
+  CheckCircle2,
+  Clock,
+  Eye,
+  FileText,
+  ListChecks,
+  ListOrdered,
+  Loader2,
+  Trash2,
+} from 'lucide-react';
+import type { BusyLessonAction } from '../../hooks/useCourseWorkspace';
 import type { Course, Lesson } from '../../types/course';
 import {
   computeCourseReadingStats,
@@ -7,13 +18,19 @@ import {
   formatSubMinuteHint,
 } from '../../utils/readingTime';
 import { formatEthiopianDateTime } from '../../utils/schedule';
+import { ConfirmDialog } from '../ConfirmDialog/ConfirmDialog';
 
 interface ReadingTimePanelProps {
   course: Course;
   lessons: Lesson[];
+  busyLesson?: BusyLessonAction | null;
+  isClearing?: boolean;
   onPreviewLesson: (lesson: Lesson) => void;
   onOpenPdfPreview?: () => void;
   onGoToLessons?: () => void;
+  onClearPdfReading?: () => Promise<boolean>;
+  onClearLessonReading?: (lesson: Lesson) => Promise<boolean>;
+  onClearAllReading?: () => Promise<boolean>;
 }
 
 type SortMode = 'most-time' | 'day-order';
@@ -21,11 +38,22 @@ type SortMode = 'most-time' | 'day-order';
 export function ReadingTimePanel({
   course,
   lessons,
+  busyLesson = null,
+  isClearing = false,
   onPreviewLesson,
   onOpenPdfPreview,
   onGoToLessons,
+  onClearPdfReading,
+  onClearLessonReading,
+  onClearAllReading,
 }: ReadingTimePanelProps) {
   const [sortMode, setSortMode] = useState<SortMode>('most-time');
+  const [confirmTarget, setConfirmTarget] = useState<
+    | { kind: 'pdf' }
+    | { kind: 'lesson'; lesson: Lesson }
+    | { kind: 'all' }
+    | null
+  >(null);
   const summary = computeCourseReadingStats(lessons, course);
 
   const hasPdf = course.source_type === 'pdf';
@@ -83,6 +111,22 @@ export function ReadingTimePanel({
   const totalSubMinute = formatSubMinuteHint(summary.totalReadingSeconds);
   const mostSpentSeconds = isPdfMostSpent ? pdfSeconds : topLessonSeconds;
   const mostSpentSubMinute = formatSubMinuteHint(mostSpentSeconds);
+  const hasAnyReadingActivity =
+    summary.totalReadingSeconds > 0 ||
+    lessons.some((l) => (l.read_progress || 0) > 0);
+  const showActionCol = Boolean(onClearPdfReading || onClearLessonReading);
+
+  async function handleConfirmClear() {
+    if (!confirmTarget) return;
+    if (confirmTarget.kind === 'pdf' && onClearPdfReading) {
+      await onClearPdfReading();
+    } else if (confirmTarget.kind === 'lesson' && onClearLessonReading) {
+      await onClearLessonReading(confirmTarget.lesson);
+    } else if (confirmTarget.kind === 'all' && onClearAllReading) {
+      await onClearAllReading();
+    }
+    setConfirmTarget(null);
+  }
 
   if (summary.totalReadingSeconds === 0 && lessons.length === 0) {
     return (
@@ -235,29 +279,51 @@ export function ReadingTimePanel({
           </h2>
 
           {entries.length > 0 && (
-            <div className="segmented" role="group" aria-label="Sort reading breakdown">
-              <button
-                type="button"
-                className={`segmented-btn ${
-                  sortMode === 'most-time' ? 'segmented-btn--active' : ''
-                }`}
-                onClick={() => setSortMode('most-time')}
-                title="Most time spent"
-                aria-label="Sort by most time spent"
-              >
-                <Clock size={14} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className={`segmented-btn ${
-                  sortMode === 'day-order' ? 'segmented-btn--active' : ''
-                }`}
-                onClick={() => setSortMode('day-order')}
-                title="Course order"
-                aria-label="Sort by course order"
-              >
-                <ListOrdered size={14} aria-hidden="true" />
-              </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div className="segmented" role="group" aria-label="Sort reading breakdown">
+                <button
+                  type="button"
+                  className={`segmented-btn ${
+                    sortMode === 'most-time' ? 'segmented-btn--active' : ''
+                  }`}
+                  onClick={() => setSortMode('most-time')}
+                  title="Most time spent"
+                  aria-label="Sort by most time spent"
+                >
+                  <Clock size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${
+                    sortMode === 'day-order' ? 'segmented-btn--active' : ''
+                  }`}
+                  onClick={() => setSortMode('day-order')}
+                  title="Course order"
+                  aria-label="Sort by course order"
+                >
+                  <ListOrdered size={14} aria-hidden="true" />
+                </button>
+              </div>
+
+              {onClearAllReading && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-icon"
+                  disabled={
+                    !hasAnyReadingActivity || isClearing || busyLesson !== null
+                  }
+                  aria-busy={isClearing}
+                  onClick={() => setConfirmTarget({ kind: 'all' })}
+                  aria-label="Clear all course reading activity"
+                  title="Clear all reading activity"
+                >
+                  {isClearing ? (
+                    <Loader2 size={14} className="spin" aria-hidden="true" />
+                  ) : (
+                    <Trash2 size={14} aria-hidden="true" />
+                  )}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -271,6 +337,11 @@ export function ReadingTimePanel({
                 <th scope="col" style={{ width: '132px' }}>Progress</th>
                 <th scope="col" style={{ width: '200px' }}>Time</th>
                 <th scope="col" style={{ width: '160px' }}>Last Read</th>
+                {showActionCol && (
+                  <th scope="col" style={{ width: '56px', textAlign: 'right' }}>
+                    <span className="sr-only">Delete</span>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -357,6 +428,22 @@ export function ReadingTimePanel({
                           ? formatEthiopianDateTime(course.pdf_last_read_at)
                           : '—'}
                       </td>
+                      {showActionCol && (
+                        <td style={{ textAlign: 'right' }}>
+                          {onClearPdfReading && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-xs btn-icon"
+                              disabled={secs === 0 || isClearing || busyLesson !== null}
+                              onClick={() => setConfirmTarget({ kind: 'pdf' })}
+                              aria-label="Clear PDF reading activity"
+                              title="Clear PDF reading activity"
+                            >
+                              <Trash2 size={13} aria-hidden="true" />
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 }
@@ -463,6 +550,37 @@ export function ReadingTimePanel({
                         ? formatEthiopianDateTime(lesson.last_read_at)
                         : '—'}
                     </td>
+                    {showActionCol && (
+                      <td style={{ textAlign: 'right' }}>
+                        {onClearLessonReading && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs btn-icon"
+                            disabled={
+                              (secs === 0 && prog === 0) ||
+                              isClearing ||
+                              busyLesson !== null
+                            }
+                            aria-busy={
+                              busyLesson?.lessonId === lesson.id &&
+                              busyLesson.action === 'clear-reading'
+                            }
+                            onClick={() =>
+                              setConfirmTarget({ kind: 'lesson', lesson })
+                            }
+                            aria-label={`Clear reading activity for ${lesson.filename}`}
+                            title={`Clear reading activity for ${lesson.filename}`}
+                          >
+                            {busyLesson?.lessonId === lesson.id &&
+                            busyLesson.action === 'clear-reading' ? (
+                              <Loader2 size={13} className="spin" aria-hidden="true" />
+                            ) : (
+                              <Trash2 size={13} aria-hidden="true" />
+                            )}
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -470,6 +588,52 @@ export function ReadingTimePanel({
           </table>
         </div>
       </section>
+
+      <ConfirmDialog
+        isOpen={Boolean(confirmTarget)}
+        titleId="clear-reading-dialog-title"
+        descId="clear-reading-dialog-desc"
+        title={
+          confirmTarget?.kind === 'all'
+            ? 'Clear all reading activity?'
+            : confirmTarget?.kind === 'pdf'
+              ? 'Clear PDF reading activity?'
+              : 'Clear lesson reading activity?'
+        }
+        description={
+          confirmTarget?.kind === 'all' ? (
+            <p style={{ margin: 0 }}>
+              Reset tracked PDF and lesson reading time and progress for{' '}
+              <strong style={{ color: 'var(--text)' }}>{course.name}</strong>?
+            </p>
+          ) : confirmTarget?.kind === 'pdf' ? (
+            <p style={{ margin: 0 }}>
+              Reset tracked PDF reading time for{' '}
+              <strong className="mono" style={{ color: 'var(--text)' }}>
+                {course.original_filename}
+              </strong>
+              ?
+            </p>
+          ) : confirmTarget?.kind === 'lesson' ? (
+            <p style={{ margin: 0 }}>
+              Reset reading time and progress for{' '}
+              <strong style={{ color: 'var(--text)' }}>
+                D{confirmTarget.lesson.study_day} ·{' '}
+                <span className="mono">{confirmTarget.lesson.filename}</span>
+              </strong>
+              ?
+            </p>
+          ) : null
+        }
+        confirmLabel="Clear"
+        isBusy={
+          confirmTarget?.kind === 'lesson'
+            ? busyLesson?.action === 'clear-reading'
+            : isClearing
+        }
+        onCancel={() => setConfirmTarget(null)}
+        onConfirm={() => void handleConfirmClear()}
+      />
     </div>
   );
 }

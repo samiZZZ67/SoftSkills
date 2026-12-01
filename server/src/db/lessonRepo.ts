@@ -171,6 +171,26 @@ export async function deleteNonDeliveredLessons(
   );
 }
 
+export async function deleteLessonById(
+  lessonId: string,
+  db: DbExecutor = getDb()
+): Promise<LessonView | null> {
+  const existing = await getLessonById(lessonId, db);
+  if (!existing) return null;
+  await db.query('DELETE FROM lessons WHERE id = $1', [lessonId]);
+  return existing;
+}
+
+export async function deleteLessonsByCourse(
+  courseId: string,
+  db: DbExecutor = getDb()
+): Promise<LessonView[]> {
+  const existing = await listLessonsByCourse(courseId, db);
+  if (existing.length === 0) return [];
+  await db.query('DELETE FROM lessons WHERE course_id = $1', [courseId]);
+  return existing;
+}
+
 export async function insertPlannedLessons(
   courseId: string,
   items: Array<{
@@ -553,4 +573,46 @@ export async function recordLessonReadingActivity(
 
   if ((res.rowCount || 0) === 0) return null;
   return getLessonById(lessonId, db);
+}
+
+export async function resetLessonReadingActivity(
+  lessonId: string,
+  db: DbExecutor = getDb()
+): Promise<LessonView | null> {
+  const now = new Date().toISOString();
+  const res = await db.query(
+    `UPDATE lessons
+     SET read_progress = 0,
+         reading_seconds = 0,
+         last_read_at = NULL,
+         updated_at = $1::timestamptz
+     WHERE id = $2`,
+    [now, lessonId]
+  );
+
+  if ((res.rowCount || 0) === 0) return null;
+  return getLessonById(lessonId, db);
+}
+
+export async function deleteDeliveryLogById(
+  courseId: string,
+  logId: number,
+  db: DbExecutor = getDb()
+): Promise<boolean> {
+  const res = await db.query(
+    'DELETE FROM delivery_logs WHERE id = $1 AND course_id = $2',
+    [logId, courseId]
+  );
+  return (res.rowCount || 0) > 0;
+}
+
+export async function clearDeliveryLogsByCourse(
+  courseId: string,
+  db: DbExecutor = getDb()
+): Promise<number> {
+  const res = await db.query(
+    'DELETE FROM delivery_logs WHERE course_id = $1',
+    [courseId]
+  );
+  return res.rowCount || 0;
 }

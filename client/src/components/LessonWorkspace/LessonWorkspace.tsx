@@ -1,34 +1,60 @@
-import { CheckCircle2, Eye, ListChecks, Loader2, RefreshCw, Repeat, Send } from 'lucide-react';
-import type { BusyLessonAction } from '../../hooks/useCourseWorkspace';
+import { useState } from 'react';
+import {
+  CheckCircle2,
+  Eye,
+  ListChecks,
+  Loader2,
+  RefreshCw,
+  Repeat,
+  Send,
+  Trash2,
+} from 'lucide-react';
+import type {
+  BusyLessonAction,
+  PendingCourseAction,
+} from '../../hooks/useCourseWorkspace';
 import type { DeliveryLog, Lesson } from '../../types/course';
 import {
   formatHoursMinutes,
   formatSubMinuteHint,
 } from '../../utils/readingTime';
 import { formatEthiopianDateTime } from '../../utils/schedule';
+import { ConfirmDialog } from '../ConfirmDialog/ConfirmDialog';
 import { LessonStatusBadge } from '../StatusBadge/StatusBadge';
 
 interface LessonWorkspaceProps {
   lessons: Lesson[];
   deliveryLogs: DeliveryLog[];
   busyLesson: BusyLessonAction | null;
+  pendingAction?: PendingCourseAction;
   isCourseGenerating: boolean;
   onPreview: (lesson: Lesson) => void;
   onRegenerate: (lesson: Lesson) => void;
   onSendNow: (lesson: Lesson) => void;
   onResend: (lesson: Lesson) => void;
+  onDeleteLesson: (lesson: Lesson) => Promise<boolean>;
+  onDeleteAllLessons?: () => Promise<boolean>;
 }
 
 export function LessonWorkspace({
   lessons,
   deliveryLogs,
   busyLesson,
+  pendingAction = null,
   isCourseGenerating,
   onPreview,
   onRegenerate,
   onSendNow,
   onResend,
+  onDeleteLesson,
+  onDeleteAllLessons,
 }: LessonWorkspaceProps) {
+  const [confirmTarget, setConfirmTarget] = useState<
+    | { kind: 'single'; lesson: Lesson }
+    | { kind: 'all' }
+    | null
+  >(null);
+
   if (lessons.length === 0) {
     return (
       <section className="panel" aria-label="Lessons">
@@ -49,12 +75,44 @@ export function LessonWorkspace({
     }
   }
 
+  const isDeletingAll = pendingAction === 'delete-lessons';
+
+  async function handleConfirmDelete() {
+    if (!confirmTarget) return;
+    if (confirmTarget.kind === 'single') {
+      await onDeleteLesson(confirmTarget.lesson);
+    } else if (onDeleteAllLessons) {
+      await onDeleteAllLessons();
+    }
+    setConfirmTarget(null);
+  }
+
   return (
     <section className="panel" aria-labelledby="lessons-table-heading">
       <div className="panel-header">
         <h2 id="lessons-table-heading" className="panel-title">
           Lessons ({lessons.length})
         </h2>
+
+        {onDeleteAllLessons && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm btn-icon"
+            disabled={
+              busyLesson !== null || isDeletingAll || isCourseGenerating
+            }
+            aria-busy={isDeletingAll}
+            onClick={() => setConfirmTarget({ kind: 'all' })}
+            aria-label="Delete all lessons"
+            title="Delete all lessons"
+          >
+            {isDeletingAll ? (
+              <Loader2 size={14} className="spin" aria-hidden="true" />
+            ) : (
+              <Trash2 size={14} aria-hidden="true" />
+            )}
+          </button>
+        )}
       </div>
 
       <div className="table-wrap">
@@ -66,7 +124,7 @@ export function LessonWorkspace({
               <th scope="col" style={{ width: '150px' }}>Topic</th>
               <th scope="col" style={{ width: '132px' }}>Reading</th>
               <th scope="col" style={{ width: '124px' }}>Status</th>
-              <th scope="col" style={{ width: '120px', textAlign: 'right' }}>Actions</th>
+              <th scope="col" style={{ width: '156px', textAlign: 'right' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -79,7 +137,8 @@ export function LessonWorkspace({
                 lesson.status === 'sending' ||
                 (isRowBusy &&
                   (busyLesson?.action === 'send' || busyLesson?.action === 'resend'));
-              const anyBusy = busyLesson !== null;
+              const isDeletingRow = isRowBusy && busyLesson?.action === 'delete';
+              const anyBusy = busyLesson !== null || isDeletingAll;
               const hasContent = Boolean(
                 lesson.has_content || lesson.markdown_content
               );
@@ -307,6 +366,27 @@ export function LessonWorkspace({
                           )}
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs btn-icon"
+                        disabled={
+                          anyBusy ||
+                          isCourseGenerating ||
+                          lesson.status === 'generating' ||
+                          lesson.status === 'sending'
+                        }
+                        aria-busy={isDeletingRow}
+                        onClick={() => setConfirmTarget({ kind: 'single', lesson })}
+                        title={`Delete ${lesson.filename}`}
+                        aria-label={`Delete ${lesson.filename}`}
+                      >
+                        {isDeletingRow ? (
+                          <Loader2 size={14} className="spin" aria-hidden="true" />
+                        ) : (
+                          <Trash2 size={14} aria-hidden="true" />
+                        )}
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -315,6 +395,40 @@ export function LessonWorkspace({
           </tbody>
         </table>
       </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(confirmTarget)}
+        titleId="delete-lesson-dialog-title"
+        descId="delete-lesson-dialog-desc"
+        title={
+          confirmTarget?.kind === 'all'
+            ? 'Delete all lessons?'
+            : 'Delete lesson?'
+        }
+        description={
+          confirmTarget?.kind === 'all' ? (
+            <p style={{ margin: 0 }}>
+              Delete all <strong style={{ color: 'var(--text)' }}>{lessons.length}</strong>{' '}
+              lessons in this course?
+            </p>
+          ) : confirmTarget?.kind === 'single' ? (
+            <p style={{ margin: 0 }}>
+              Delete{' '}
+              <strong style={{ color: 'var(--text)' }}>
+                D{confirmTarget.lesson.study_day} · {confirmTarget.lesson.title}
+              </strong>{' '}
+              (<span className="mono">{confirmTarget.lesson.filename}</span>)?
+            </p>
+          ) : null
+        }
+        isBusy={
+          confirmTarget?.kind === 'all'
+            ? isDeletingAll
+            : busyLesson?.action === 'delete'
+        }
+        onCancel={() => setConfirmTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </section>
   );
 }

@@ -774,3 +774,248 @@ test('PDF preview endpoint streams exact uploaded PDF bytes inline and reading t
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Delete endpoints delete specific lessons, all lessons, reading activity (PDF/lesson/course), and delivery history entries', async () => {
+  const form = new FormData();
+  form.append('name', 'Delete Flow Course');
+  form.append(
+    'file',
+    new Blob(['# Delete Test\n<!-- page 1 -->\nHello world'], {
+      type: 'text/markdown',
+    }),
+    'delete-flow.md'
+  );
+  const upRes = await fetch(`${baseUrl}/api/courses/upload`, {
+    method: 'POST',
+    body: form,
+  });
+  assert.equal(upRes.status, 201);
+  const { course } = (await upRes.json()) as { course: { id: string } };
+
+  const patchRes = await fetch(`${baseUrl}/api/courses/${course.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Delete Flow Course',
+      start_page: 1,
+      end_page: 1,
+      total_days: 3,
+      daily_send_time: '09:00',
+      timezone: 'UTC',
+      day_numbering_mode: 'topic',
+      telegram_chat_id: '-1001234567890',
+      telegram_group_name: 'Delete Group',
+      topics: [
+        {
+          course_topic_name: 'Core',
+          topic_slug: 'core',
+          telegram_topic_name: 'Core',
+          message_thread_id: 11,
+        },
+      ],
+    }),
+  });
+  assert.equal(patchRes.status, 200);
+  const { course: configured } = (await patchRes.json()) as {
+    course: { id: string; topics: Array<{ id: string }> };
+  };
+
+  const [l1, l2, l3] = await insertPlannedLessons(course.id, [
+    {
+      topic_id: configured.topics[0].id,
+      study_day: 1,
+      topic_day_number: 1,
+      filename: 'core1.md',
+      title: 'Day 1',
+      source_pages: [1],
+      outline_sections: ['D1'],
+      learning_objectives: 'D1',
+      prerequisite_summary: '',
+    },
+    {
+      topic_id: configured.topics[0].id,
+      study_day: 2,
+      topic_day_number: 2,
+      filename: 'core2.md',
+      title: 'Day 2',
+      source_pages: [1],
+      outline_sections: ['D2'],
+      learning_objectives: 'D2',
+      prerequisite_summary: '',
+    },
+    {
+      topic_id: configured.topics[0].id,
+      study_day: 3,
+      topic_day_number: 3,
+      filename: 'core3.md',
+      title: 'Day 3',
+      source_pages: [1],
+      outline_sections: ['D3'],
+      learning_objectives: 'D3',
+      prerequisite_summary: '',
+    },
+  ]);
+
+  const storedKeys: string[] = [];
+  for (const l of [l1, l2, l3]) {
+    const uploaded = await storage.uploadRawBuffer({
+      content: `# ${l.title}\nBody\n`,
+      folder: `lessons/${course.id}`,
+      filename: l.filename,
+    });
+    storedKeys.push(uploaded.publicId);
+    await updateLessonContentMeta(l.id, {
+      cloudinary_public_id: uploaded.publicId,
+      cloudinary_resource_type: 'raw',
+      cloudinary_url: uploaded.url,
+      has_content: true,
+      status: 'ready',
+    });
+  }
+
+  // Record reading activity on PDF + l1 + l2
+  await updateCourseConfig(course.id, {
+    status: 'active',
+    next_due_day: 2,
+    next_delivery_at: '2026-12-10T09:00:00.000Z',
+  });
+  await fetch(`${baseUrl}/api/lessons/${l1.id}/reading`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ read_progress: 100, delta_seconds: 120 }),
+  });
+  await fetch(`${baseUrl}/api/lessons/${l2.id}/reading`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ read_progress: 50, delta_seconds: 60 }),
+  });
+  // Direct PDF counter test via DB update so both MD and PDF activity exist
+  await db.query(
+    'UPDATE courses SET pdf_reading_seconds = pdf_reading_seconds + $1, pdf_last_read_at = $2, updated_at = $2 WHERE id = $3',
+    [90, new Date().toISOString(), course.id]
+  );
+
+  // Clear single lesson reading activity (l1)
+  const clrL1Res = await fetch(`${baseUrl}/api/lessons/${l1.id}/reading`, {
+    method: 'DELETE',
+  });
+  assert.equal(clrL1Res.status, 200);
+  const clrL1Json = (await clrL1Res.json()) as {
+    lesson: { read_progress: number; reading_seconds: number; last_read_at: string | null };
+    course: { pdf_reading_seconds: number; total_reading_seconds: number };
+  };
+  assert.equal(clrL1Json.lesson.read_progress, 0);
+  assert.equal(clrL1Json.lesson.reading_seconds, 0);
+  assert.equal(clrL1Json.lesson.last_read_at, null);
+  assert.equal(clrL1Json.course.total_reading_seconds, 150); // l2 (60) + pdf (90)
+
+  // Clear PDF-only reading activity
+  const clrPdfRes = await fetch(`${baseUrl}/api/courses/${course.id}/reading?scope=pdf`, {
+    method: 'DELETE',
+  });
+  assert.equal(clrPdfRes.status, 200);
+  const clrPdfJson = (await clrPdfRes.json()) as {
+    course: { pdf_reading_seconds: number; total_reading_seconds: number };
+  };
+  assert.equal(clrPdfJson.course.pdf_reading_seconds, 0);
+  assert.equal(clrPdfJson.course.total_reading_seconds, 60); // l2 still preserved
+
+  // Clear ALL reading activity for entire course
+  const clrAllReadRes = await fetch(`${baseUrl}/api/courses/${course.id}/reading?scope=all`, {
+    method: 'DELETE',
+  });
+  assert.equal(clrAllReadRes.status, 200);
+  const clrAllReadJson = (await clrAllReadRes.json()) as {
+    course: { total_reading_seconds: number; reading_progress: number };
+    lessons: Array<{ read_progress: number; reading_seconds: number }>;
+  };
+  assert.equal(clrAllReadJson.course.total_reading_seconds, 0);
+  assert.equal(clrAllReadJson.course.reading_progress, 0);
+  assert.ok(clrAllReadJson.lessons.every((l) => l.reading_seconds === 0 && l.read_progress === 0));
+
+  // Send two lessons via mocked Telegram to generate two delivery log entries
+  const originalFetch = globalThis.fetch;
+  let seq = 500;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const urlStr = typeof url === 'string' ? url : url.toString();
+    if (urlStr.startsWith('https://api.telegram.org/')) {
+      seq += 1;
+      return new Response(JSON.stringify({ ok: true, result: { message_id: seq } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return originalFetch(url, init);
+  }) as typeof fetch;
+
+  try {
+    assert.equal((await fetch(`${baseUrl}/api/lessons/${l1.id}/send-now`, { method: 'POST' })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/lessons/${l2.id}/send-now`, { method: 'POST' })).status, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const detailBeforeDel = await fetch(`${baseUrl}/api/courses/${course.id}`);
+  const beforeJson = (await detailBeforeDel.json()) as {
+    deliveryLogs: Array<{ id: number; lesson_id: string | null }>;
+  };
+  assert.equal(beforeJson.deliveryLogs.length, 2);
+
+  // Delete specific lesson l2 -> removes row + storage file, preserves logs (with lesson_id nulled)
+  const delL2Res = await fetch(`${baseUrl}/api/lessons/${l2.id}`, {
+    method: 'DELETE',
+  });
+  assert.equal(delL2Res.status, 200);
+  const delL2Json = (await delL2Res.json()) as {
+    deleted: boolean;
+    course: { next_due_day: number | null; status: string };
+    lessons: Array<{ id: string }>;
+  };
+  assert.equal(delL2Json.deleted, true);
+  assert.deepEqual(
+    delL2Json.lessons.map((l) => l.id),
+    [l1.id, l3.id]
+  );
+  assert.equal(delL2Json.course.next_due_day, 3);
+  assert.equal(storage.files.has(storedKeys[1]), false);
+
+  // Delete single delivery log entry
+  const firstLogId = beforeJson.deliveryLogs[0].id;
+  const delLogRes = await fetch(
+    `${baseUrl}/api/courses/${course.id}/delivery-logs/${firstLogId}`,
+    { method: 'DELETE' }
+  );
+  assert.equal(delLogRes.status, 200);
+
+  const afterOneLog = (await (await fetch(`${baseUrl}/api/courses/${course.id}`)).json()) as {
+    deliveryLogs: Array<{ id: number }>;
+  };
+  assert.equal(afterOneLog.deliveryLogs.length, 1);
+
+  // Clear all delivery history for course
+  const clrLogsRes = await fetch(`${baseUrl}/api/courses/${course.id}/delivery-logs`, {
+    method: 'DELETE',
+  });
+  assert.equal(clrLogsRes.status, 200);
+  const clrLogsJson = (await clrLogsRes.json()) as { deletedCount: number };
+  assert.equal(clrLogsJson.deletedCount, 1);
+
+  // Delete all remaining lessons for course -> resets status to draft & clears files
+  const delAllLessonsRes = await fetch(`${baseUrl}/api/courses/${course.id}/lessons`, {
+    method: 'DELETE',
+  });
+  assert.equal(delAllLessonsRes.status, 200);
+  const delAllJson = (await delAllLessonsRes.json()) as {
+    deletedCount: number;
+    course: { status: string; next_due_day: number | null };
+    lessons: unknown[];
+  };
+  assert.equal(delAllJson.deletedCount, 2);
+  assert.equal(delAllJson.lessons.length, 0);
+  assert.equal(delAllJson.course.status, 'draft');
+  assert.equal(delAllJson.course.next_due_day, null);
+  assert.equal(storage.files.has(storedKeys[0]), false);
+  assert.equal(storage.files.has(storedKeys[2]), false);
+
+  await fetch(`${baseUrl}/api/courses/${course.id}`, { method: 'DELETE' });
+});

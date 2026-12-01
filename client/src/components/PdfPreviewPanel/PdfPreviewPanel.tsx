@@ -7,10 +7,12 @@ import {
   Minimize2,
   Pause,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import type { Course } from '../../types/course';
 import { formatLiveReadingClock } from '../../utils/readingTime';
+import { ConfirmDialog } from '../ConfirmDialog/ConfirmDialog';
 
 const IDLE_TIMEOUT_MS = 60_000;
 const AUTO_FLUSH_INTERVAL_MS = 10_000;
@@ -18,8 +20,10 @@ const AUTO_FLUSH_INTERVAL_MS = 10_000;
 interface PdfPreviewPanelProps {
   course: Course;
   embedded?: boolean;
+  isClearingPdfReading?: boolean;
   onRecordPdfReading?: (courseId: string, deltaSeconds: number) => void;
   onFlushPdfReading?: (courseId: string, useKeepalive?: boolean) => void;
+  onClearPdfReading?: () => Promise<boolean>;
 }
 
 const MAX_CACHED_PDFS = 3;
@@ -52,8 +56,10 @@ function setCachedPdfUrl(cacheKey: string, url: string): void {
 export function PdfPreviewPanel({
   course,
   embedded = false,
+  isClearingPdfReading = false,
   onRecordPdfReading,
   onFlushPdfReading,
+  onClearPdfReading,
 }: PdfPreviewPanelProps) {
   const cacheKey = `${course.id}:${course.source_public_id || course.original_filename}`;
   const [blobUrl, setBlobUrl] = useState<string | null>(() =>
@@ -62,6 +68,7 @@ export function PdfPreviewPanel({
   const [isLoading, setIsLoading] = useState(!getCachedPdfUrl(cacheKey));
   const [error, setError] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [isConfirmClearOpen, setIsConfirmClearOpen] = useState(false);
 
   const [isTabVisible, setIsTabVisible] = useState<boolean>(() =>
     typeof document !== 'undefined'
@@ -282,19 +289,34 @@ export function PdfPreviewPanel({
       aria-label="PDF viewer"
     >
       <div className={embedded ? 'pdf-embedded-toolbar' : 'panel-header'}>
-        <span
-          className={`status-chip mono ${
-            isTrackingActive ? 'status-chip--success' : 'status-chip--warning'
-          }`}
-          title={isTrackingActive ? 'Tracking' : 'Paused'}
-        >
-          {isTrackingActive ? (
-            <Clock size={12} aria-hidden="true" />
-          ) : (
-            <Pause size={12} aria-hidden="true" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <span
+            className={`status-chip mono ${
+              isTrackingActive ? 'status-chip--success' : 'status-chip--warning'
+            }`}
+            title={isTrackingActive ? 'Tracking' : 'Paused'}
+          >
+            {isTrackingActive ? (
+              <Clock size={12} aria-hidden="true" />
+            ) : (
+              <Pause size={12} aria-hidden="true" />
+            )}
+            <span>{formatLiveReadingClock(pdfSeconds)}</span>
+          </span>
+
+          {onClearPdfReading && pdfSeconds > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs btn-icon"
+              disabled={isClearingPdfReading}
+              onClick={() => setIsConfirmClearOpen(true)}
+              aria-label="Clear PDF reading time"
+              title="Clear PDF reading time"
+            >
+              <Trash2 size={13} aria-hidden="true" />
+            </button>
           )}
-          <span>{formatLiveReadingClock(pdfSeconds)}</span>
-        </span>
+        </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <a
@@ -370,6 +392,30 @@ export function PdfPreviewPanel({
           />
         ) : null}
       </div>
+
+      <ConfirmDialog
+        isOpen={isConfirmClearOpen}
+        titleId="clear-pdf-preview-reading-title"
+        descId="clear-pdf-preview-reading-desc"
+        title="Clear PDF reading time?"
+        description={
+          <p style={{ margin: 0 }}>
+            Reset tracked reading time for{' '}
+            <strong className="mono" style={{ color: 'var(--text)' }}>
+              {course.original_filename}
+            </strong>
+            ?
+          </p>
+        }
+        confirmLabel="Clear"
+        isBusy={isClearingPdfReading}
+        onCancel={() => setIsConfirmClearOpen(false)}
+        onConfirm={() => {
+          void onClearPdfReading?.().finally(() => {
+            setIsConfirmClearOpen(false);
+          });
+        }}
+      />
     </section>
   );
 }

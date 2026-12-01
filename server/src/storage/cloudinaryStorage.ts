@@ -48,6 +48,10 @@ export interface StorageBackend {
     publicId: string,
     resourceType: CloudinaryResourceType
   ): string;
+  deleteAsset(params: {
+    publicId: string;
+    resourceType?: CloudinaryResourceType;
+  }): Promise<void>;
   deleteCourseFolder(courseId: string): Promise<void>;
 }
 
@@ -250,6 +254,18 @@ const defaultCloudinaryStorage: StorageBackend = {
 
   getSignedUrl(publicId, resourceType) {
     return getAuthenticatedDeliveryUrls(publicId, resourceType)[0];
+  },
+
+  async deleteAsset({ publicId, resourceType = 'raw' }) {
+    if (!this.isConfigured() || !publicId) return;
+    ensureCloudinaryConfigured();
+    await cloudinary.uploader
+      .destroy(publicId, {
+        resource_type: resourceType,
+        type: 'authenticated',
+        invalidate: true,
+      })
+      .catch(() => {});
   },
 
   async deleteCourseFolder(courseId) {

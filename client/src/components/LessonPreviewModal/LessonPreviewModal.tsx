@@ -9,6 +9,7 @@ import {
   Minimize2,
   Pause,
   RefreshCw,
+  Trash2,
   X,
 } from 'lucide-react';
 import Markdown from 'react-markdown';
@@ -21,6 +22,7 @@ import {
   loadCachedLessonMarkdownText,
 } from '../../utils/offlineReadingQueue';
 import { formatLiveReadingClock } from '../../utils/readingTime';
+import { ConfirmDialog } from '../ConfirmDialog/ConfirmDialog';
 
 const IDLE_TIMEOUT_MS = 60_000;
 const AUTO_FLUSH_INTERVAL_MS = 10_000;
@@ -29,6 +31,7 @@ const SHORT_LESSON_COMPLETE_MS = 2_000;
 interface LessonPreviewModalProps {
   lesson: Lesson | null;
   lessons?: Lesson[];
+  isClearingReading?: boolean;
   onSelectLesson?: (lesson: Lesson) => void;
   onRecordReading?: (
     lessonId: string,
@@ -39,15 +42,18 @@ interface LessonPreviewModalProps {
     }
   ) => void;
   onFlushReading?: (lessonId: string, useKeepalive?: boolean) => void;
+  onClearLessonReading?: (lesson: Lesson) => Promise<boolean>;
   onClose: () => void;
 }
 
 export function LessonPreviewModal({
   lesson,
   lessons = [],
+  isClearingReading = false,
   onSelectLesson,
   onRecordReading,
   onFlushReading,
+  onClearLessonReading,
   onClose,
 }: LessonPreviewModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -58,6 +64,7 @@ export function LessonPreviewModal({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [isConfirmClearOpen, setIsConfirmClearOpen] = useState(false);
 
   const [isTabVisible, setIsTabVisible] = useState<boolean>(() =>
     typeof document !== 'undefined'
@@ -76,7 +83,13 @@ export function LessonPreviewModal({
   const shortLessonViewedMsRef = useRef<number>(0);
   const isShortLessonRef = useRef<boolean>(false);
 
-  useDialogFocus(Boolean(lesson), dialogRef, closeBtnRef, onClose, true);
+  useDialogFocus(
+    Boolean(lesson),
+    dialogRef,
+    closeBtnRef,
+    onClose,
+    !isConfirmClearOpen
+  );
 
   const loadContent = useCallback(async (lessonId: string) => {
     setIsLoading(true);
@@ -330,13 +343,14 @@ export function LessonPreviewModal({
   const isCompleted = liveProgress >= 100;
 
   return (
+    <>
     <div
       className={`modal-backdrop ${isExpanded ? 'modal-backdrop--expanded' : ''}`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="preview-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !isConfirmClearOpen) onClose();
       }}
     >
       <div
@@ -402,6 +416,19 @@ export function LessonPreviewModal({
               <Check size={13} aria-hidden="true" />
               <span>{isCompleted ? '100%' : `${liveProgress}%`}</span>
             </button>
+
+            {onClearLessonReading && (liveSeconds > 0 || liveProgress > 0) && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs btn-icon"
+                disabled={isClearingReading}
+                onClick={() => setIsConfirmClearOpen(true)}
+                aria-label="Clear lesson reading activity"
+                title="Clear reading activity"
+              >
+                <Trash2 size={13} aria-hidden="true" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -535,5 +562,35 @@ export function LessonPreviewModal({
         </div>
       </div>
     </div>
+
+    <ConfirmDialog
+      isOpen={isConfirmClearOpen}
+      titleId="clear-lesson-preview-reading-title"
+      descId="clear-lesson-preview-reading-desc"
+      title="Clear reading activity?"
+      description={
+        <p style={{ margin: 0 }}>
+          Reset reading time and progress for{' '}
+          <strong style={{ color: 'var(--text)' }}>
+            D{lesson.study_day} ·{' '}
+            <span className="mono">{lesson.filename}</span>
+          </strong>
+          ?
+        </p>
+      }
+      confirmLabel="Clear"
+      isBusy={isClearingReading}
+      onCancel={() => setIsConfirmClearOpen(false)}
+      onConfirm={() => {
+        void onClearLessonReading?.(lesson).then((ok) => {
+          if (ok) {
+            bestProgressRef.current = 0;
+            shortLessonViewedMsRef.current = 0;
+          }
+          setIsConfirmClearOpen(false);
+        });
+      }}
+    />
+    </>
   );
 }

@@ -17,7 +17,6 @@ import {
   X,
 } from 'lucide-react';
 import type { PendingCourseAction } from '../../hooks/useCourseWorkspace';
-import { useDialogFocus } from '../../hooks/useDialogFocus';
 import type { Course } from '../../types/course';
 import { formatHoursMinutes } from '../../utils/readingTime';
 import {
@@ -26,6 +25,7 @@ import {
   formatCountdown,
   formatDateTimeInZone,
 } from '../../utils/schedule';
+import { ConfirmDialog } from '../ConfirmDialog/ConfirmDialog';
 import { CourseStatusBadge } from '../StatusBadge/StatusBadge';
 
 interface ScheduleBannerProps {
@@ -125,16 +125,6 @@ export function ScheduleBanner({
 
   const dueNotifiedForRef = useRef<string | null>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
-  const deleteDialogRef = useRef<HTMLDivElement>(null);
-  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
-
-  useDialogFocus(
-    isDeleteDialogOpen,
-    deleteDialogRef,
-    cancelDeleteRef,
-    () => setIsDeleteDialogOpen(false),
-    pendingAction !== 'delete'
-  );
 
   useEffect(() => {
     setEditDate(extractLocalDateInput(course.next_delivery_at, course.timezone));
@@ -719,63 +709,20 @@ export function ScheduleBanner({
       </div>
 
       {/* Confirm Delete Dialog */}
-      {isDeleteDialogOpen && (
-        <div
-          className="modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && pendingAction !== 'delete') {
-              setIsDeleteDialogOpen(false);
-            }
-          }}
-        >
-          <div
-            ref={deleteDialogRef}
-            className="modal-dialog modal-dialog--sm"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-course-dialog-title"
-            aria-describedby="delete-course-dialog-desc"
-          >
-            <div className="modal-header">
-              <h2 id="delete-course-dialog-title" className="modal-title">
-                Delete course?
-              </h2>
-            </div>
-            <div className="modal-body">
-              <p id="delete-course-dialog-desc" style={{ margin: 0, color: 'var(--text-2)' }}>
-                Remove <strong style={{ color: 'var(--text)' }}>{course.name}</strong> and its lessons?
-              </p>
-            </div>
-            <div className="modal-footer">
-              <button
-                ref={cancelDeleteRef}
-                type="button"
-                className="btn btn-secondary btn-icon"
-                disabled={pendingAction === 'delete'}
-                onClick={() => setIsDeleteDialogOpen(false)}
-                aria-label="Cancel"
-                title="Cancel"
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger"
-                disabled={pendingAction === 'delete'}
-                aria-busy={pendingAction === 'delete'}
-                onClick={handleConfirmDelete}
-              >
-                {pendingAction === 'delete' ? (
-                  <Loader2 size={15} className="spin" aria-hidden="true" />
-                ) : (
-                  <Trash2 size={15} aria-hidden="true" />
-                )}
-                <span>Delete</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        isOpen={isDeleteDialogOpen}
+        titleId="delete-course-dialog-title"
+        descId="delete-course-dialog-desc"
+        title="Delete course?"
+        description={
+          <p style={{ margin: 0 }}>
+            Remove <strong style={{ color: 'var(--text)' }}>{course.name}</strong> and its lessons?
+          </p>
+        }
+        isBusy={pendingAction === 'delete'}
+        onCancel={() => setIsDeleteDialogOpen(false)}
+        onConfirm={handleConfirmDelete}
+      />
     </>
   );
 }

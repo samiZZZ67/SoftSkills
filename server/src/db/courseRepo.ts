@@ -613,6 +613,64 @@ export async function recordCoursePdfReadingActivity(
   return getCourseById(courseId, db);
 }
 
+export async function resetCoursePdfReadingActivity(
+  courseId: string,
+  db: DbExecutor = getDb()
+): Promise<CourseWithTopics | null> {
+  const now = new Date().toISOString();
+  const res = await db.query(
+    `UPDATE courses
+     SET pdf_reading_seconds = 0,
+         pdf_last_read_at = NULL,
+         updated_at = $1::timestamptz
+     WHERE id = $2`,
+    [now, courseId]
+  );
+
+  if ((res.rowCount || 0) === 0) return null;
+  return getCourseById(courseId, db);
+}
+
+export async function resetAllCourseReadingActivity(
+  courseId: string,
+  db?: DbExecutor
+): Promise<CourseWithTopics | null> {
+  const now = new Date().toISOString();
+  let updatedRows = 0;
+
+  const executeReset = async (exec: DbExecutor) => {
+    const res = await exec.query(
+      `UPDATE courses
+       SET pdf_reading_seconds = 0,
+           pdf_last_read_at = NULL,
+           updated_at = $1::timestamptz
+       WHERE id = $2`,
+      [now, courseId]
+    );
+    updatedRows = res.rowCount || 0;
+    if (updatedRows > 0) {
+      await exec.query(
+        `UPDATE lessons
+         SET read_progress = 0,
+             reading_seconds = 0,
+             last_read_at = NULL,
+             updated_at = $1::timestamptz
+         WHERE course_id = $2`,
+        [now, courseId]
+      );
+    }
+  };
+
+  if (db) {
+    await executeReset(db);
+  } else {
+    await withTransaction(executeReset);
+  }
+
+  if (updatedRows === 0) return null;
+  return getCourseById(courseId, db ?? getDb());
+}
+
 export async function listActiveCoursesDue(
   nowIso: string,
   db: DbExecutor = getDb()

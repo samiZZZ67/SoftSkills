@@ -1,18 +1,68 @@
 import { Router } from 'express';
-import { regenerateSingleLesson } from '../ai/lessonGenerator.js';
-import { getCourseById } from '../db/courseRepo.js';
 import {
+  isCourseGenerating,
+  regenerateSingleLesson,
+} from '../ai/lessonGenerator.js';
+import { getCourseById, updateCourseConfig } from '../db/courseRepo.js';
+import {
+  deleteLessonById,
+  findNextPendingStudyDay,
   getLessonById,
   listDeliveryLogs,
   listLessonsByCourse,
   recordLessonReadingActivity,
+  resetLessonReadingActivity,
 } from '../db/lessonRepo.js';
 import {
   deliverLessonManually,
   deliverStudyDayNow,
   resendDeliveredLessonManually,
 } from '../scheduler/deliveryScheduler.js';
-import { getStorage } from '../storage/cloudinaryStorage.js';
+import { getStorage, type CloudinaryResourceType } from '../storage/cloudinaryStorage.js';
+
+export async function reconcileCourseAfterLessonDelete(courseId: string) {
+  const course = await getCourseById(courseId);
+  if (!course) return null;
+
+  const remaining = await listLessonsByCourse(courseId);
+  if (remaining.length === 0) {
+    const nextStatus =
+      course.status === 'active' ||
+      course.status === 'paused' ||
+      course.status === 'completed'
+        ? 'draft'
+        : course.status;
+    return updateCourseConfig(courseId, {
+      status: nextStatus,
+      next_due_day: null,
+      next_delivery_at: null,
+    });
+  }
+
+  const nextDue = await findNextPendingStudyDay(courseId);
+  if (nextDue === null) {
+    if (
+      course.status === 'active' ||
+      course.status === 'paused' ||
+      course.next_due_day !== null ||
+      course.next_delivery_at !== null
+    ) {
+      return updateCourseConfig(courseId, {
+        status: course.status === 'draft' ? 'draft' : 'completed',
+        next_due_day: null,
+        next_delivery_at: null,
+      });
+    }
+    return course;
+  }
+
+  if (course.next_due_day !== nextDue) {
+    return updateCourseConfig(courseId, {
+      next_due_day: nextDue,
+    });
+  }
+  return course;
+}
 
 export const lessonsRouter = Router();
 
@@ -149,6 +199,58 @@ lessonsRouter.post('/:id/send-now', async (req, res) => {
   }
 });
 
+lessonsRouter.delete('/:id/reading', async (req, res) => {
+  const updated = await resetLessonReadingActivity(req.params.id);
+  if (!updated) {
+    res.status(404).json({ error: 'Lesson not found.' });
+    return;
+  }
+
+  const course = await getCourseById(updated.course_id);
+  res.json({ lesson: updated, course });
+});
+
+lessonsRouter.delete('/:id', async (req, res) => {
+  const existing = await getLessonById(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Lesson not found.' });
+    return;
+  }
+
+  if (
+    isCourseGenerating(existing.course_id) ||
+    existing.status === 'generating' ||
+    existing.status === 'sending'
+  ) {
+    res.status(409).json({
+      error: 'Cannot delete a lesson while it is generating or sending.',
+    });
+    return;
+  }
+
+  const deleted = await deleteLessonById(existing.id);
+  if (!deleted) {
+    res.status(404).json({ error: 'Lesson not found.' });
+    return;
+  }
+
+  if (deleted.cloudinary_public_id) {
+    await getStorage()
+      .deleteAsset({
+        publicId: deleted.cloudinary_public_id,
+        resourceType:
+          (deleted.cloudinary_resource_type as CloudinaryResourceType) || 'raw',
+      })
+      .catch(() => {});
+  }
+
+  const [course, lessons] = await Promise.all([
+    reconcileCourseAfterLessonDelete(deleted.course_id),
+    listLessonsByCourse(deleted.course_id),
+  ]);
+  res.json({ deleted: true, course, lessons });
+});
+
 lessonsRouter.post('/:id/resend', async (req, res) => {
   try {
     const result = await resendDeliveredLessonManually(req.params.id);
@@ -214,4 +316,56 @@ lessonsRouter.post('/course/:courseId/send-day/:studyDay', async (req, res) => {
     const message = err instanceof Error ? err.message : String(err);
     res.status(400).json({ error: message });
   }
+});
+
+lessonsRouter.delete('/:id/reading', async (req, res) => {
+  const updated = await resetLessonReadingActivity(req.params.id);
+  if (!updated) {
+    res.status(404).json({ error: 'Lesson not found.' });
+    return;
+  }
+
+  const course = await getCourseById(updated.course_id);
+  res.json({ lesson: updated, course });
+});
+
+lessonsRouter.delete('/:id', async (req, res) => {
+  const existing = await getLessonById(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Lesson not found.' });
+    return;
+  }
+
+  if (
+    isCourseGenerating(existing.course_id) ||
+    existing.status === 'generating' ||
+    existing.status === 'sending'
+  ) {
+    res.status(409).json({
+      error: 'Cannot delete a lesson while it is generating or sending.',
+    });
+    return;
+  }
+
+  const deleted = await deleteLessonById(existing.id);
+  if (!deleted) {
+    res.status(404).json({ error: 'Lesson not found.' });
+    return;
+  }
+
+  if (deleted.cloudinary_public_id) {
+    await getStorage()
+      .deleteAsset({
+        publicId: deleted.cloudinary_public_id,
+        resourceType:
+          (deleted.cloudinary_resource_type as CloudinaryResourceType) || 'raw',
+      })
+      .catch(() => {});
+  }
+
+  const [course, lessons] = await Promise.all([
+    reconcileCourseAfterLessonDelete(deleted.course_id),
+    listLessonsByCourse(deleted.course_id),
+  ]);
+  res.json({ deleted: true, course, lessons });
 });

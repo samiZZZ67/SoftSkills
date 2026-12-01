@@ -18,15 +18,21 @@ import {
   listCourses,
   recordCoursePdfReadingActivity,
   replaceCourseTopics,
+  resetAllCourseReadingActivity,
+  resetCoursePdfReadingActivity,
   updateCourseConfig,
   type TopicMappingInput,
 } from '../db/courseRepo.js';
 import {
+  clearDeliveryLogsByCourse,
+  deleteDeliveryLogById,
+  deleteLessonsByCourse,
   deleteNonDeliveredLessons,
   findNextPendingStudyDay,
   listDeliveryLogs,
   listLessonsByCourse,
 } from '../db/lessonRepo.js';
+import { reconcileCourseAfterLessonDelete } from './lessons.js';
 import {
   inspectPdf,
   parseMarkdownPages,
@@ -805,5 +811,92 @@ coursesRouter.delete('/:id', async (req, res) => {
   await getStorage().deleteCourseFolder(course.id).catch(() => {});
   await deleteCourse(course.id);
 
+  res.json({ deleted: true });
+});
+
+coursesRouter.delete('/:id/lessons', async (req, res) => {
+  const course = await getCourseById(req.params.id);
+  if (!course) {
+    res.status(404).json({ error: 'Course not found.' });
+    return;
+  }
+  if (isCourseGenerating(course.id)) {
+    res.status(409).json({
+      error: 'Cannot delete lessons while course generation is running.',
+    });
+    return;
+  }
+
+  const currentLessons = await listLessonsByCourse(course.id);
+  if (
+    currentLessons.some(
+      (l) => l.status === 'generating' || l.status === 'sending'
+    )
+  ) {
+    res.status(409).json({
+      error: 'Cannot delete lessons while a lesson is generating or sending.',
+    });
+    return;
+  }
+
+  const deletedLessons = await deleteLessonsByCourse(course.id);
+  const storage = getStorage();
+  await Promise.all(
+    deletedLessons
+      .filter((l) => Boolean(l.cloudinary_public_id))
+      .map((l) =>
+        storage
+          .deleteAsset({
+            publicId: l.cloudinary_public_id!,
+            resourceType:
+              (l.cloudinary_resource_type as CloudinaryResourceType) || 'raw',
+          })
+          .catch(() => {})
+      )
+  );
+
+  const updatedCourse = await reconcileCourseAfterLessonDelete(course.id);
+  res.json({
+    deletedCount: deletedLessons.length,
+    course: updatedCourse,
+    lessons: [],
+  });
+});
+
+coursesRouter.delete('/:id/reading', async (req, res) => {
+  const scope = req.query.scope === 'pdf' ? 'pdf' : 'all';
+  const course =
+    scope === 'pdf'
+      ? await resetCoursePdfReadingActivity(req.params.id)
+      : await resetAllCourseReadingActivity(req.params.id);
+  if (!course) {
+    res.status(404).json({ error: 'Course not found.' });
+    return;
+  }
+  const lessons = await listLessonsByCourse(course.id);
+  res.json({ course, lessons });
+});
+
+coursesRouter.delete('/:id/delivery-logs', async (req, res) => {
+  const course = await getCourseById(req.params.id);
+  if (!course) {
+    res.status(404).json({ error: 'Course not found.' });
+    return;
+  }
+  const deletedCount = await clearDeliveryLogsByCourse(course.id);
+  res.json({ deletedCount });
+});
+
+coursesRouter.delete('/:id/delivery-logs/:logId', async (req, res) => {
+  const logId = Number(req.params.logId);
+  if (!Number.isInteger(logId) || logId < 1) {
+    res.status(400).json({ error: 'Invalid delivery log ID.' });
+    return;
+  }
+  const deleted = await deleteDeliveryLogById(req.params.id, logId);
+  if (!deleted) {
+    res.status(404).json({ error: 'Delivery log entry not found.' });
+    return;
+  }
   res.json({ deleted: true });
 });

@@ -5,9 +5,12 @@ import {
   cacheCourseDetailSnapshot,
   cacheCoursesList,
   cacheLessonMarkdownText,
+  clearCachedCourseDetailSnapshot,
   loadCachedCourseDetailSnapshot,
   loadCachedCoursesList,
   readOfflineReadingQueue,
+  removeCachedLessonMarkdownText,
+  removeOfflineLessonEntries,
   setOfflineLessonQueueEntry,
   setOfflinePdfQueueEntry,
 } from '../utils/offlineReadingQueue';
@@ -26,11 +29,14 @@ export type PendingCourseAction =
   | 'schedule'
   | 'send-day'
   | 'delete'
+  | 'delete-lessons'
+  | 'clear-reading'
+  | 'clear-history'
   | null;
 
 export interface BusyLessonAction {
   lessonId: string;
-  action: 'regenerate' | 'send' | 'resend';
+  action: 'regenerate' | 'send' | 'resend' | 'delete' | 'clear-reading';
 }
 
 export function useCourseWorkspace(enabled: boolean = true) {
@@ -42,11 +48,13 @@ export function useCourseWorkspace(enabled: boolean = true) {
 
   const [isLoadingCourses, setIsLoadingCourses] = useState(true);
   const [busyLesson, setBusyLesson] = useState<BusyLessonAction | null>(null);
+  const [busyLogId, setBusyLogId] = useState<number | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingCourseAction>(null);
   const [banner, setBanner] = useState<BannerNotice | null>(null);
 
   const courseActionLockRef = useRef(false);
   const lessonLockRef = useRef(false);
+  const logLockRef = useRef(false);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unsyncedSecondsRef = useRef<Map<string, number>>(new Map());
   const pendingProgressRef = useRef<
@@ -54,9 +62,11 @@ export function useCourseWorkspace(enabled: boolean = true) {
   >(new Map());
   const inFlightFlushRef = useRef<Set<string>>(new Set());
   const pendingReflushRef = useRef<Set<string>>(new Set());
+  const lessonResetEpochRef = useRef<Map<string, number>>(new Map());
   const unsyncedPdfSecondsRef = useRef<Map<string, number>>(new Map());
   const inFlightPdfFlushRef = useRef<Set<string>>(new Set());
   const pendingPdfReflushRef = useRef<Set<string>>(new Set());
+  const coursePdfResetEpochRef = useRef<Map<string, number>>(new Map());
 
   const mergePendingIntoLesson = useCallback((lesson: Lesson): Lesson => {
     const extraSeconds = unsyncedSecondsRef.current.get(lesson.id) || 0;
@@ -424,8 +434,31 @@ export function useCourseWorkspace(enabled: boolean = true) {
     courseActionLockRef.current = true;
     setPendingAction('delete');
     const deletedId = selectedCourse.id;
+    const lessonIdsToClear = lessons
+      .filter((l) => l.course_id === deletedId)
+      .map((l) => l.id);
     try {
       await api.deleteCourse(deletedId);
+      unsyncedPdfSecondsRef.current.delete(deletedId);
+      pendingPdfReflushRef.current.delete(deletedId);
+      coursePdfResetEpochRef.current.set(
+        deletedId,
+        (coursePdfResetEpochRef.current.get(deletedId) || 0) + 1
+      );
+      setOfflinePdfQueueEntry(deletedId, null);
+      clearCachedCourseDetailSnapshot(deletedId);
+      for (const lid of lessonIdsToClear) {
+        unsyncedSecondsRef.current.delete(lid);
+        pendingProgressRef.current.delete(lid);
+        pendingReflushRef.current.delete(lid);
+        lessonResetEpochRef.current.set(
+          lid,
+          (lessonResetEpochRef.current.get(lid) || 0) + 1
+        );
+        removeCachedLessonMarkdownText(lid);
+      }
+      removeOfflineLessonEntries(lessonIdsToClear);
+
       const remaining = courses.filter((c) => c.id !== deletedId);
       setCourses(remaining);
       if (remaining.length > 0) {
@@ -447,7 +480,247 @@ export function useCourseWorkspace(enabled: boolean = true) {
       courseActionLockRef.current = false;
       setPendingAction(null);
     }
-  }, [courses, notify, refreshCourseDetail, selectedCourse]);
+  }, [courses, lessons, notify, refreshCourseDetail, selectedCourse]);
+
+  const deleteLesson = useCallback(
+    async (lesson: Lesson): Promise<boolean> => {
+      if (lessonLockRef.current || courseActionLockRef.current) return false;
+      lessonLockRef.current = true;
+      setBusyLesson({ lessonId: lesson.id, action: 'delete' });
+      try {
+        const res = await api.deleteLesson(lesson.id);
+        unsyncedSecondsRef.current.delete(lesson.id);
+        pendingProgressRef.current.delete(lesson.id);
+        pendingReflushRef.current.delete(lesson.id);
+        lessonResetEpochRef.current.set(
+          lesson.id,
+          (lessonResetEpochRef.current.get(lesson.id) || 0) + 1
+        );
+        removeOfflineLessonEntries([lesson.id]);
+        removeCachedLessonMarkdownText(lesson.id);
+
+        const mergedLessons = mergePendingIntoLessons(res.lessons);
+        setLessons(mergedLessons);
+        if (res.course) {
+          updateSelectedCourse(
+            applyReadingSummaryToCourse(res.course, mergedLessons)
+          );
+        }
+        notify('info', `Deleted ${lesson.filename}.`);
+        return true;
+      } catch (err) {
+        notify(
+          'error',
+          err instanceof Error ? err.message : 'Failed to delete lesson.'
+        );
+        return false;
+      } finally {
+        lessonLockRef.current = false;
+        setBusyLesson(null);
+      }
+    },
+    [applyReadingSummaryToCourse, mergePendingIntoLessons, notify, updateSelectedCourse]
+  );
+
+  const deleteAllCourseLessons = useCallback(async (): Promise<boolean> => {
+    if (!selectedCourse || courseActionLockRef.current || lessonLockRef.current) {
+      return false;
+    }
+    courseActionLockRef.current = true;
+    setPendingAction('delete-lessons');
+    const courseId = selectedCourse.id;
+    const lessonIds = lessons
+      .filter((l) => l.course_id === courseId)
+      .map((l) => l.id);
+    try {
+      const res = await api.deleteCourseLessons(courseId);
+      for (const lid of lessonIds) {
+        unsyncedSecondsRef.current.delete(lid);
+        pendingProgressRef.current.delete(lid);
+        pendingReflushRef.current.delete(lid);
+        lessonResetEpochRef.current.set(
+          lid,
+          (lessonResetEpochRef.current.get(lid) || 0) + 1
+        );
+        removeCachedLessonMarkdownText(lid);
+      }
+      removeOfflineLessonEntries(lessonIds);
+      setLessons([]);
+      if (res.course) {
+        updateSelectedCourse(applyReadingSummaryToCourse(res.course, []));
+      }
+      notify('info', `Deleted ${res.deletedCount} lesson(s).`);
+      return true;
+    } catch (err) {
+      notify(
+        'error',
+        err instanceof Error ? err.message : 'Failed to delete lessons.'
+      );
+      return false;
+    } finally {
+      courseActionLockRef.current = false;
+      setPendingAction(null);
+    }
+  }, [applyReadingSummaryToCourse, lessons, notify, selectedCourse, updateSelectedCourse]);
+
+  const clearLessonReading = useCallback(
+    async (lesson: Lesson): Promise<boolean> => {
+      if (lessonLockRef.current || courseActionLockRef.current) return false;
+      lessonLockRef.current = true;
+      setBusyLesson({ lessonId: lesson.id, action: 'clear-reading' });
+      try {
+        lessonResetEpochRef.current.set(
+          lesson.id,
+          (lessonResetEpochRef.current.get(lesson.id) || 0) + 1
+        );
+        unsyncedSecondsRef.current.delete(lesson.id);
+        pendingProgressRef.current.delete(lesson.id);
+        pendingReflushRef.current.delete(lesson.id);
+        removeOfflineLessonEntries([lesson.id]);
+
+        const res = await api.clearLessonReadingActivity(lesson.id);
+        setLessons((prevLessons) => {
+          const nextLessons = prevLessons.map((item) =>
+            item.id === res.lesson.id ? res.lesson : item
+          );
+          if (res.course) {
+            updateSelectedCourse(
+              applyReadingSummaryToCourse(res.course, nextLessons)
+            );
+          }
+          return nextLessons;
+        });
+        notify('info', `Cleared reading activity for ${lesson.filename}.`);
+        return true;
+      } catch (err) {
+        notify(
+          'error',
+          err instanceof Error ? err.message : 'Failed to clear reading activity.'
+        );
+        return false;
+      } finally {
+        lessonLockRef.current = false;
+        setBusyLesson(null);
+      }
+    },
+    [applyReadingSummaryToCourse, notify, updateSelectedCourse]
+  );
+
+  const clearCourseReading = useCallback(
+    async (scope: 'pdf' | 'all' = 'all'): Promise<boolean> => {
+      if (!selectedCourse || courseActionLockRef.current) return false;
+      courseActionLockRef.current = true;
+      setPendingAction('clear-reading');
+      const courseId = selectedCourse.id;
+      const lessonIds = lessons
+        .filter((l) => l.course_id === courseId)
+        .map((l) => l.id);
+      try {
+        coursePdfResetEpochRef.current.set(
+          courseId,
+          (coursePdfResetEpochRef.current.get(courseId) || 0) + 1
+        );
+        unsyncedPdfSecondsRef.current.delete(courseId);
+        pendingPdfReflushRef.current.delete(courseId);
+        setOfflinePdfQueueEntry(courseId, null);
+
+        if (scope === 'all') {
+          for (const lid of lessonIds) {
+            lessonResetEpochRef.current.set(
+              lid,
+              (lessonResetEpochRef.current.get(lid) || 0) + 1
+            );
+            unsyncedSecondsRef.current.delete(lid);
+            pendingProgressRef.current.delete(lid);
+            pendingReflushRef.current.delete(lid);
+          }
+          removeOfflineLessonEntries(lessonIds);
+        }
+
+        const res = await api.clearCourseReadingActivity(courseId, scope);
+        const mergedLessons = mergePendingIntoLessons(res.lessons);
+        setLessons(mergedLessons);
+        updateSelectedCourse(
+          applyReadingSummaryToCourse(res.course, mergedLessons)
+        );
+        notify(
+          'info',
+          scope === 'pdf'
+            ? 'Cleared PDF reading activity.'
+            : 'Cleared all reading activity.'
+        );
+        return true;
+      } catch (err) {
+        notify(
+          'error',
+          err instanceof Error ? err.message : 'Failed to clear reading activity.'
+        );
+        return false;
+      } finally {
+        courseActionLockRef.current = false;
+        setPendingAction(null);
+      }
+    },
+    [
+      applyReadingSummaryToCourse,
+      lessons,
+      mergePendingIntoLessons,
+      notify,
+      selectedCourse,
+      updateSelectedCourse,
+    ]
+  );
+
+  const deleteDeliveryLogEntry = useCallback(
+    async (logId: number): Promise<boolean> => {
+      if (!selectedCourse || logLockRef.current || courseActionLockRef.current) {
+        return false;
+      }
+      logLockRef.current = true;
+      setBusyLogId(logId);
+      const courseId = selectedCourse.id;
+      try {
+        await api.deleteDeliveryLog(courseId, logId);
+        setDeliveryLogs((prev) => prev.filter((item) => item.id !== logId));
+        notify('info', 'Delivery log deleted.');
+        return true;
+      } catch (err) {
+        notify(
+          'error',
+          err instanceof Error ? err.message : 'Failed to delete log entry.'
+        );
+        return false;
+      } finally {
+        logLockRef.current = false;
+        setBusyLogId(null);
+      }
+    },
+    [notify, selectedCourse]
+  );
+
+  const clearDeliveryLogs = useCallback(async (): Promise<boolean> => {
+    if (!selectedCourse || courseActionLockRef.current || logLockRef.current) {
+      return false;
+    }
+    courseActionLockRef.current = true;
+    setPendingAction('clear-history');
+    const courseId = selectedCourse.id;
+    try {
+      const res = await api.clearCourseDeliveryLogs(courseId);
+      setDeliveryLogs([]);
+      notify('info', `Cleared ${res.deletedCount} history entry(s).`);
+      return true;
+    } catch (err) {
+      notify(
+        'error',
+        err instanceof Error ? err.message : 'Failed to clear delivery history.'
+      );
+      return false;
+    } finally {
+      courseActionLockRef.current = false;
+      setPendingAction(null);
+    }
+  }, [notify, selectedCourse]);
 
   const regenerateLesson = useCallback(
     async (lesson: Lesson) => {
@@ -703,6 +976,7 @@ export function useCourseWorkspace(enabled: boolean = true) {
       pendingProgressRef.current.delete(lessonId);
       setOfflineLessonQueueEntry(lessonId, null);
       inFlightFlushRef.current.add(lessonId);
+      const startEpoch = lessonResetEpochRef.current.get(lessonId) || 0;
 
       try {
         const res = await api.recordLessonReading(
@@ -714,6 +988,9 @@ export function useCourseWorkspace(enabled: boolean = true) {
           },
           { keepalive: useKeepalive }
         );
+        if ((lessonResetEpochRef.current.get(lessonId) || 0) !== startEpoch) {
+          return;
+        }
 
         const mergedLesson = mergePendingIntoLesson(res.lesson);
         setLessons((prevLessons) => {
@@ -825,6 +1102,7 @@ export function useCourseWorkspace(enabled: boolean = true) {
       unsyncedPdfSecondsRef.current.delete(courseId);
       setOfflinePdfQueueEntry(courseId, null);
       inFlightPdfFlushRef.current.add(courseId);
+      const startEpoch = coursePdfResetEpochRef.current.get(courseId) || 0;
 
       try {
         const res = await api.recordCoursePdfReading(
@@ -832,6 +1110,9 @@ export function useCourseWorkspace(enabled: boolean = true) {
           { delta_seconds: deltaSeconds },
           { keepalive: useKeepalive }
         );
+        if ((coursePdfResetEpochRef.current.get(courseId) || 0) !== startEpoch) {
+          return;
+        }
         setLessons((prevLessons) => {
           const isSameCourse =
             prevLessons.length > 0 && prevLessons[0].course_id === courseId;
@@ -915,6 +1196,7 @@ export function useCourseWorkspace(enabled: boolean = true) {
     deliveryLogs,
     isLoadingCourses,
     busyLesson,
+    busyLogId,
     pendingAction,
     banner,
     clearBanner,
@@ -928,6 +1210,12 @@ export function useCourseWorkspace(enabled: boolean = true) {
     sendDueDayNow,
     overrideCourseSchedule,
     deleteSelectedCourse,
+    deleteLesson,
+    deleteAllCourseLessons,
+    clearLessonReading,
+    clearCourseReading,
+    deleteDeliveryLogEntry,
+    clearDeliveryLogs,
     regenerateLesson,
     sendLessonNow,
     resendLesson,

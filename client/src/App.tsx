@@ -375,7 +375,7 @@ export function App() {
     ws.selectedCourse
   );
   const activePreviewLesson = previewLesson
-    ? ws.lessons.find((l) => l.id === previewLesson.id) ?? previewLesson
+    ? ws.lessons.find((l) => l.id === previewLesson.id) ?? null
     : null;
 
   return (
@@ -585,8 +585,10 @@ export function App() {
                           <PdfPreviewPanel
                             course={ws.selectedCourse}
                             embedded={true}
+                            isClearingPdfReading={ws.pendingAction === 'clear-reading'}
                             onRecordPdfReading={ws.recordCoursePdfReading}
                             onFlushPdfReading={ws.flushCoursePdfReading}
+                            onClearPdfReading={() => ws.clearCourseReading('pdf')}
                           />
                         </div>
                       )}
@@ -698,11 +700,14 @@ export function App() {
                         lessons={ws.lessons}
                         deliveryLogs={ws.deliveryLogs}
                         busyLesson={ws.busyLesson}
+                        pendingAction={ws.pendingAction}
                         isCourseGenerating={ws.selectedCourse.status === 'generating'}
                         onPreview={setPreviewLesson}
                         onRegenerate={ws.regenerateLesson}
                         onSendNow={ws.sendLessonNow}
                         onResend={ws.resendLesson}
+                        onDeleteLesson={ws.deleteLesson}
+                        onDeleteAllLessons={ws.deleteAllCourseLessons}
                       />
                     </div>
                   )}
@@ -712,16 +717,27 @@ export function App() {
                       <ReadingTimePanel
                         course={ws.selectedCourse}
                         lessons={ws.lessons}
+                        busyLesson={ws.busyLesson}
+                        isClearing={ws.pendingAction === 'clear-reading'}
                         onPreviewLesson={setPreviewLesson}
                         onOpenPdfPreview={hasPdfPreview ? openAndScrollPdfPreview : undefined}
                         onGoToLessons={() => activateTab('lessons')}
+                        onClearPdfReading={() => ws.clearCourseReading('pdf')}
+                        onClearLessonReading={ws.clearLessonReading}
+                        onClearAllReading={() => ws.clearCourseReading('all')}
                       />
                     </div>
                   )}
 
                   {activeTab === 'history' && (
                     <div role="tabpanel" id="panel-history" aria-labelledby="tab-history">
-                      <DeliveryHistory logs={ws.deliveryLogs} />
+                      <DeliveryHistory
+                        logs={ws.deliveryLogs}
+                        busyLogId={ws.busyLogId}
+                        isClearing={ws.pendingAction === 'clear-history'}
+                        onDeleteLog={ws.deleteDeliveryLogEntry}
+                        onClearAll={ws.clearDeliveryLogs}
+                      />
                     </div>
                   )}
                 </>
@@ -799,9 +815,17 @@ export function App() {
           <LessonPreviewModal
             lesson={activePreviewLesson}
             lessons={ws.lessons}
+            isClearingReading={
+              Boolean(
+                activePreviewLesson &&
+                  ws.busyLesson?.lessonId === activePreviewLesson.id &&
+                  ws.busyLesson.action === 'clear-reading'
+              )
+            }
             onSelectLesson={setPreviewLesson}
             onRecordReading={ws.recordLessonReading}
             onFlushReading={ws.flushLessonReading}
+            onClearLessonReading={ws.clearLessonReading}
             onClose={() => setPreviewLesson(null)}
           />
 

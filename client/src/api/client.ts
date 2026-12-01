@@ -436,6 +436,62 @@ export const api = {
     );
   },
 
+  deleteCourseLessons(courseId: string): Promise<{
+    deletedCount: number;
+    course: Course | null;
+    lessons: Lesson[];
+  }> {
+    return requestJson(
+      `/api/courses/${encodeURIComponent(courseId)}/lessons`,
+      { method: 'DELETE' }
+    );
+  },
+
+  clearCourseReadingActivity(
+    courseId: string,
+    scope: 'pdf' | 'all' = 'all'
+  ): Promise<{ course: Course; lessons: Lesson[] }> {
+    return requestJson(
+      `/api/courses/${encodeURIComponent(courseId)}/reading?scope=${scope}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  clearCourseDeliveryLogs(courseId: string): Promise<{ deletedCount: number }> {
+    return requestJson(
+      `/api/courses/${encodeURIComponent(courseId)}/delivery-logs`,
+      { method: 'DELETE' }
+    );
+  },
+
+  deleteDeliveryLog(
+    courseId: string,
+    logId: number
+  ): Promise<{ deleted: boolean }> {
+    return requestJson(
+      `/api/courses/${encodeURIComponent(courseId)}/delivery-logs/${logId}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  deleteLesson(lessonId: string): Promise<{
+    deleted: boolean;
+    course: Course | null;
+    lessons: Lesson[];
+  }> {
+    return requestJson(`/api/lessons/${encodeURIComponent(lessonId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  clearLessonReadingActivity(
+    lessonId: string
+  ): Promise<{ lesson: Lesson; course: Course | null }> {
+    return requestJson(`/api/lessons/${encodeURIComponent(lessonId)}/reading`, {
+      method: 'DELETE',
+    });
+  },
+
   regenerateLesson(lessonId: string): Promise<{ lesson: Lesson }> {
     return requestJson<{ lesson: Lesson }>(
       `/api/lessons/${encodeURIComponent(lessonId)}/regenerate`,

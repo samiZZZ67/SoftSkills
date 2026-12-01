@@ -155,3 +155,34 @@ export function loadCachedLessonMarkdownText(lessonId: string): string | null {
     return null;
   }
 }
+
+export function removeCachedLessonMarkdownText(lessonId: string): void {
+  try {
+    window.localStorage.removeItem(`${OFFLINE_LESSON_MD_PREFIX}${lessonId}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearCachedCourseDetailSnapshot(courseId: string): void {
+  try {
+    window.localStorage.removeItem(`${OFFLINE_DETAILS_PREFIX}${courseId}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function removeOfflineLessonEntries(lessonIds: string[]): void {
+  if (lessonIds.length === 0) return;
+  const q = readOfflineReadingQueue();
+  let changed = false;
+  for (const id of lessonIds) {
+    if (id in q.lessons) {
+      delete q.lessons[id];
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeOfflineReadingQueue(q);
+  }
+}
